@@ -3,6 +3,8 @@
   import { tick } from "svelte";
   import Icon from "./lib/Icon.svelte";
   import Card from "./lib/ui/Card.svelte";
+  import HarnessTrace from "./lib/HarnessTrace.svelte";
+  import PanelDetails from "./lib/PanelDetails.svelte";
   import PanelContent from "./lib/PanelContent.svelte";
   import { panels, elapsed, stages } from "./lib/workbench.js";
   import { Session } from "./lib/session.svelte.js";
@@ -146,6 +148,8 @@
   </footer>
 </main>
 <dialog
+  aria-labelledby="dialog-title"
+  class:panel-dialog={!!expanded}
   bind:this={dialog}
   onclose={() => {
     mode = "";
@@ -153,7 +157,7 @@
   }}
 >
   <div class="dialog-bar">
-    <b
+    <b id="dialog-title"
       >{expanded?.name ??
         {
           event: "Event inspector",
@@ -167,8 +171,12 @@
     >
   </div>
   {#if expanded}
-    <div class={"expanded panel-" + expanded.id}>
-      <PanelContent panel={expanded.id} {session} {open} {inspect} />
+    <div class="expanded">
+      <div class={"expanded-main panel-" + expanded.id}>
+        <PanelContent panel={expanded.id} {session} {open} {inspect} />
+        {#if expanded.id === "harness"}<HarnessTrace {session} {inspect} />{/if}
+      </div>
+      <PanelDetails panel={expanded.id} {session} {inspect} />
     </div>
   {:else if mode === "event" && selectedEvent}
     <div class="dialog-pad">

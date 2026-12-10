@@ -59,6 +59,16 @@ async function generate({ messages, tools, temperature, max_tokens }, stream) {
     tokenize: true,
     return_dict: true,
   });
+  const inputTokens = inputs.input_ids.dims[1];
+  self.postMessage({
+    type: "model.input",
+    phase: stream ? "Action" : "Planning",
+    inputTokens,
+    outputLimit: max_tokens,
+    messageCount: messages.length,
+    toolCount: tools.length,
+    contextWindow: model.config?.max_position_embeddings,
+  });
   const streamer = stream
     ? new runtime.TextStreamer(tokenizer, {
         skip_prompt: true,
@@ -74,7 +84,8 @@ async function generate({ messages, tools, temperature, max_tokens }, stream) {
     ...(temperature > 0 && { temperature, top_k: 50 }),
     repetition_penalty: 1.05,
   });
-  const generated = output.slice(null, [inputs.input_ids.dims[1], null]);
+  const generated = output.slice(null, [inputTokens, null]);
+  self.postMessage({ type: "model.output", outputTokens: output.dims[1] - inputTokens });
   return tokenizer.batch_decode(generated, { skip_special_tokens: false })[0];
 }
 

@@ -1,4 +1,4 @@
-import { initialFiles, defaults, makeRequest } from "./workbench.js";
+import { initialFiles, defaults, makeRequest, attachmentText } from "./workbench.js";
 import { modelName, BrowserProvider } from "./provider.js";
 import { visiblePrefix } from "./model-protocol.js";
 import { executeTool } from "./workspace-tools.js";
@@ -40,6 +40,8 @@ export class Session {
   active = $state(false);
   stage = $state(-1);
   chunks = $state(0);
+  turnContext = $state(null);
+  passes = $state([]);
   turns = $state(0);
   error = $state("");
   sessionId = crypto.randomUUID().slice(0, 8);
@@ -176,10 +178,19 @@ export class Session {
       this.stage = 0;
       this.turns++;
       this.chunks = 0;
+      this.passes = [];
       this.messages.push({ role: "user", content: text });
       this.record("chat", "message.receive", text, { stage: 0 });
       this.stage = 1;
       const request = makeRequest(this.messages, this.file, this.settings);
+      this.turnContext = {
+        input: text,
+        history: request.messages.length - 2,
+        file: this.settings.attachFile ? this.fileName : null,
+        fileUnits: attachmentText(this.file, this.settings).length,
+        fileTotal: this.file?.text.length ?? 0,
+        firstEvent: this.events.length,
+      };
       this.record(
         "harness",
         "context.assemble",
@@ -210,25 +221,58 @@ export class Session {
           });
           reply.content = "";
           let raw = "";
-          const generate = () =>
-            this.provider.request({ type: "generate", request: modelRequest }, signal, (event) => {
-              if (event.type === "plan.start" || event.type === "plan.complete") {
-                this.record(
-                  "model",
-                  event.type,
-                  event.type === "plan.start"
-                    ? "Preparing a local action plan."
-                    : "Planning pass finished.",
-                  { stage: 2 },
-                );
-                return;
-              }
-              raw += event.text;
-              this.stage = 3;
-              this.chunks++;
-              reply.content = visiblePrefix(raw);
-              this.record("model", "stream.delta", event.text, { stage: 3 });
-            });
+          const requestId = this.events.length;
+          const generate = async () => {
+            let pass;
+            try {
+              return await this.provider.request(
+                { type: "generate", request: modelRequest },
+                signal,
+                (event) => {
+                  if (event.type === "model.input") {
+                    this.passes.push({
+                      ...event,
+                      requestId,
+                      device: this.device,
+                      status: "Generating",
+                    });
+                    pass = this.passes.at(-1);
+                    return;
+                  }
+                  if (event.type === "model.output" && pass) {
+                    pass.outputTokens = event.outputTokens;
+                    pass.status = "Complete";
+                    this.record("model", "model.usage", pass.phase + " pass completed.", {
+                      stage: 2,
+                      payload: JSON.stringify(pass, null, 2),
+                    });
+                    return;
+                  }
+                  if (event.type === "plan.start" || event.type === "plan.complete") {
+                    this.record(
+                      "model",
+                      event.type,
+                      event.type === "plan.start"
+                        ? "Preparing a local action plan."
+                        : "Planning pass finished.",
+                      { stage: 2 },
+                    );
+                    return;
+                  }
+                  if (event.type !== "delta") return;
+                  raw += event.text;
+                  this.stage = 3;
+                  this.chunks++;
+                  reply.content = visiblePrefix(raw);
+                  this.record("model", "stream.delta", event.text, { stage: 3 });
+                },
+              );
+            } catch (error) {
+              if (pass && pass.status === "Generating")
+                pass.status = signal.aborted ? "Stopped" : "Failed";
+              throw error;
+            }
+          };
           try {
             return await generate();
           } catch (error) {
@@ -271,6 +315,7 @@ export class Session {
         stage: this.stage,
       });
     } finally {
+      if (text && this.turnContext) this.turnContext.lastEvent = this.events.length;
       this.controller = undefined;
       this.stage = -1;
       this.active = false;

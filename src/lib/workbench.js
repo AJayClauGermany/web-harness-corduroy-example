@@ -36,10 +36,16 @@ export const defaults = {
   planBeforeActing: false,
 };
 
+export const contextLimits = { messages: 5, messageUnits: 1000, fileUnits: 1600 };
+
+export function attachmentText(file, settings) {
+  return settings.attachFile && file ? file.text.slice(0, contextLimits.fileUnits) : "";
+}
+
 export function makeRequest(messages, file, settings) {
   const context =
     settings.attachFile && file
-      ? "\nSelected workspace file: " + file.name + "\n" + file.text.slice(0, 1600)
+      ? "\nSelected workspace file: " + file.name + "\n" + attachmentText(file, settings)
       : "";
   const prompt =
     "You are the local assistant in the Corduroy workbench. Use tools to carry out requests in /workspace. " +
@@ -55,8 +61,11 @@ export function makeRequest(messages, file, settings) {
       { role: "system", content: prompt + context },
       ...messages
         .filter((message) => message.role !== "shell" && message.content && !message.failed)
-        .slice(-5)
-        .map(({ role, content }) => ({ role, content: content.slice(-1000) })),
+        .slice(-contextLimits.messages)
+        .map(({ role, content }) => ({
+          role,
+          content: content.slice(-contextLimits.messageUnits),
+        })),
     ],
     temperature: settings.temperature,
     max_tokens: settings.maxTokens,

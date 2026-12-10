@@ -15,6 +15,8 @@ Type `!ls` in chat to list the example files immediately, even before loading th
 3. Open **Session log**. Inspect `request.send` to see the tool definitions and messages. Corduroy's `tool/start` and `tool/result` events trace execution. The next model request includes the result.
 4. Try **Require session token** in **Configuration** to inspect the workbench's local credential check. **Stop** cancels a download or generation. **New session** resets the workspace.
 
+Expand **Corduroy harness** after a tool call to compare prompt and output token counts across passes in the latest turn. Select **Harness request** on a pass to inspect the messages and tool definitions Corduroy supplied. To keep a trace across a session reset, expand **Session log** and select **Download log (.json)**. The export includes events hidden by the stream filter.
+
 The browser exposes four tools to Corduroy's standard loop. `read` reads a workspace text file, `write` creates or replaces one, and `edit` replaces a unique literal match. The `bash` tool implements a small shell for the flat example filesystem with `pwd`, `ls`, `cat`, `echo`, and `wc -l/-w/-c`, quoting, pipelines, and a final `<`, `>`, or `>>` redirection. For example, `cat greeting.txt | wc -w` reads the same file the viewer displays. Tools can access only the tab's in-memory workspace.
 
 ## Development
@@ -22,6 +24,7 @@ The browser exposes four tools to Corduroy's standard loop. `read` reads a works
 Use Node.js 24 and pnpm 10.16.0. Run `pnpm install` followed by `pnpm dev` for development. `pnpm build` produces the standalone HTML. End users need only that file and a browser.
 
 - `src/lib/session.svelte.js` connects the panels, session settings, event log, and cancellation.
+- `src/lib/HarnessTrace.svelte` displays token counts measured in the model worker. `src/lib/PanelDetails.svelte` contains the expanded panel statistics and log export.
 - `harness-wasm/src/lib.rs` embeds the upstream Rust harness, registers the browser tools and provider, and forwards native tool events. Each chat turn gets a fresh WASM instance, the recent chat history, and up to six model requests.
 - `src/lib/harness.js` passes model requests and tool results across the WASM boundary. `src/lib/workspace-tools.js` implements the workspace operations.
 - `src/lib/model-worker.js` runs pinned Transformers.js 4.0.0 and LFM2.5-350M inference in a dedicated worker. `src/lib/model-protocol.js` decodes tool calls as data.
