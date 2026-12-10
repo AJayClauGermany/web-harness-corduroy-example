@@ -2,9 +2,11 @@
 
 Open the built `dist/index.html` directly in a modern browser, or put it on an HTTPS static host. The HTML includes the interface, the model worker, and the compiled Corduroy harness. Prompts, tool calls, credentials, and the example files stay in the tab.
 
-The first **Load model** or chat turn downloads Transformers.js, its ONNX runtime, and the 4-bit **LFM2.5-350M** model. Budget about 294 MB for the weights plus the tokenizer and runtime. The browser can reuse cached assets on later visits. First use needs internet access, and cache retention depends on the browser. **Auto** tries WebGPU, then WebAssembly on the CPU if GPU initialization or generation fails. Select **CPU** to use it directly. [Quantized model and usage](https://huggingface.co/onnx-community/LFM2.5-350M-ONNX)
+The first **Load model** or model chat turn downloads Transformers.js, its ONNX runtime, and the 4-bit **LFM2.5-350M** model. Budget about 294 MB for the weights plus the tokenizer and runtime. The browser can reuse cached assets on later visits. First use needs internet access, and cache retention depends on the browser. **Auto** tries WebGPU, then WebAssembly on the CPU if GPU initialization or generation fails. Select **CPU** to use it directly. [Quantized model and usage](https://huggingface.co/onnx-community/LFM2.5-350M-ONNX)
 
 ## Trace a tool call
+
+Type `!ls` in chat to list the example files immediately, even before loading the model. Try `!echo hello > hello.txt` followed by `!cat hello.txt`. Direct commands use the same in-memory Bash tool the model calls. Output and errors appear under **Workspace shell** and in **Session log**. These manual checks stay out of model history.
 
 1. Send `Create greeting.txt containing Hello from Corduroy. Use the write tool.`
 2. Select `greeting.txt` in **File system** to inspect the result. Try `Use bash to count the words in greeting.txt.`

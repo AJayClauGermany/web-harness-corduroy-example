@@ -19,9 +19,11 @@ export const workspaceTools = [
     "oldText",
     "newText",
   ]),
-  tool("bash", "Run pwd, ls, cat, echo or wc in /workspace. Supports quotes, pipes, <, > and >>.", [
-    "command",
-  ]),
+  tool(
+    "bash",
+    "Run a command string in /workspace. Use ls to list filenames, pwd for the directory, cat to print a file, echo for text, or wc -l/-w/-c to count lines, words or bytes. Example: cat notes.md | wc -w. Supports quotes, pipes and one final <, > or >> redirect.",
+    ["command"],
+  ),
 ];
 
 function filename(path) {

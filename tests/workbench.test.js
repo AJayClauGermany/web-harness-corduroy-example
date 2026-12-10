@@ -5,6 +5,7 @@ import { defaults, initialFiles, makeRequest } from "../src/lib/workbench.js";
 test("context follows the selected file, configuration and successful chat history", () => {
   const file = initialFiles()[1];
   const history = [
+    { role: "shell", command: "!ls", content: "local diagnostics" },
     { role: "user", content: "aborted earlier turn", failed: true },
     { role: "assistant", content: "partial output", failed: true },
     { role: "user", content: "Summarize my file." },

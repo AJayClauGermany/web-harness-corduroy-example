@@ -88,6 +88,41 @@ export class Session {
       "Updated the session-only token for the browser harness.",
     );
   }
+  checkCredential() {
+    if (!this.settings.requireToken) return;
+    this.record(
+      "vault",
+      "credential.check",
+      this.token ? "Session token accepted." : "Session token missing.",
+      {
+        stage: 1,
+      },
+    );
+    if (!this.token)
+      throw new Error("Issue a session token in Credentials, then send your message again.");
+  }
+  runShell(input) {
+    const command = input.slice(1).trimStart();
+    const call = { name: "bash", arguments: { command } };
+    const message = { role: "shell", command: input, content: "", failed: false };
+    try {
+      if (!command) throw new Error("Enter a command after !, for example !ls.");
+      this.checkCredential();
+      this.record("chat", "shell.command", input, { payload: JSON.stringify(call) });
+      message.content = executeTool(this.files, call);
+    } catch (error) {
+      message.content = error.message;
+      message.failed = true;
+    }
+    this.messages.push(message);
+    this.record("chat", message.failed ? "shell.error" : "shell.result", input, {
+      payload: JSON.stringify(
+        { command, [message.failed ? "error" : "stdout"]: message.content },
+        null,
+        2,
+      ),
+    });
+  }
   async prepare(signal, preference = this.runtime) {
     if (this.modelState === "Ready") return;
     this.modelState = "Loading";
@@ -111,6 +146,10 @@ export class Session {
   async run(text = "") {
     if (this.active) return;
     this.error = "";
+    if (text.startsWith("!")) {
+      this.runShell(text);
+      return;
+    }
     this.active = true;
     this.controller = new AbortController();
     const signal = this.controller.signal;
@@ -124,7 +163,6 @@ export class Session {
       this.turns++;
       this.chunks = 0;
       this.messages.push({ role: "user", content: text });
-      const user = this.messages[this.messages.length - 1];
       this.record("chat", "message.receive", text, { stage: 0 });
       this.stage = 1;
       const request = makeRequest(this.messages, this.file, this.settings);
@@ -136,18 +174,7 @@ export class Session {
           : "Assembled conversation history.",
         { stage: 1 },
       );
-      if (this.settings.requireToken) {
-        this.record(
-          "vault",
-          "credential.check",
-          this.token ? "Session token accepted." : "Session token missing.",
-          { stage: 1 },
-        );
-        if (!this.token) {
-          user.failed = true;
-          throw new Error("Issue a session token in Credentials, then send your message again.");
-        }
-      }
+      this.checkCredential();
       this.stage = 2;
       await this.prepare(signal);
       this.messages.push({ role: "assistant", content: "" });

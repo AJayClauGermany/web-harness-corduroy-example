@@ -14,8 +14,8 @@
     session.run(message);
   }
   $effect(() => {
-    const last = session.messages.at(-1)?.content;
-    if (last && history)
+    const last = session.messages.at(-1);
+    if (last && (last.role === "shell" || last.content) && history)
       tick().then(() => {
         if (history) history.scrollTop = history.scrollHeight;
       });
@@ -52,7 +52,7 @@
         <span class="terminal-icon"><Icon name="terminal" size={18} /></span>
         <div>
           <b>Workbench assistant</b>
-          <p>Ask a question to start a turn through the harness.</p>
+          <p>Ask the model a question or type <code>!ls</code> to list workspace files.</p>
         </div>
       </div>
       <button
@@ -65,8 +65,14 @@
     {/if}
     {#each session.messages as message}
       <div class="message">
-        <b>{message.role === "user" ? "You" : "Local model"}</b>
-        <p>{message.content || (session.active ? "Generating…" : "No response.")}</p>
+        {#if message.role === "shell"}
+          <b>Workspace shell</b>
+          <p><code>{message.command}</code></p>
+          <p class:error={message.failed}><samp>{message.content || "(no output)"}</samp></p>
+        {:else}
+          <b>{message.role === "user" ? "You" : "Local model"}</b>
+          <p>{message.content || (session.active ? "Generating…" : "No response.")}</p>
+        {/if}
       </div>
     {/each}
   </div>
@@ -83,7 +89,7 @@
       aria-label="Message the harness"
       bind:value={session.draft}
       maxlength="1000"
-      placeholder="Message the harness…"
+      placeholder="Message or !command…"
       disabled={session.active}
     />
     {#if session.active}

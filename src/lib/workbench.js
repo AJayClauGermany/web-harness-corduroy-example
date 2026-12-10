@@ -1,3 +1,5 @@
+import { callStart, callEnd } from "./model-protocol.js";
+
 export const panels = [
   { id: "viewer", name: "File viewer", icon: "file", color: "blue" },
   { id: "chat", name: "Chat interface", icon: "chat", color: "peach" },
@@ -30,7 +32,9 @@ export const defaults = { temperature: 0.1, maxTokens: 128, attachFile: true, re
 
 export function makeRequest(messages, file, settings) {
   let prompt =
-    "You are the local assistant in the Corduroy workbench. Use the available tools for actions in /workspace. Give short answers after checking the tool result.";
+    "You are the local assistant in the Corduroy workbench. Use tools to carry out requests in /workspace. " +
+    `To list files, call ${callStart}[bash(command="ls")]${callEnd}. ` +
+    "Wait for the tool result, then answer using its output.";
   if (settings.attachFile && file) {
     prompt += "\nSelected workspace file: " + file.name + "\n" + file.text.slice(0, 1600);
   }
@@ -38,7 +42,7 @@ export function makeRequest(messages, file, settings) {
     messages: [
       { role: "system", content: prompt },
       ...messages
-        .filter((message) => message.content && !message.failed)
+        .filter((message) => message.role !== "shell" && message.content && !message.failed)
         .slice(-5)
         .map(({ role, content }) => ({ role, content: content.slice(-1000) })),
     ],

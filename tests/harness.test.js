@@ -12,6 +12,25 @@ const module = await WebAssembly.compile(
 const request = makeRequest([{ role: "user", content: "Update the notes" }], null, defaults);
 const wrapped = (calls) => callStart + calls + callEnd;
 
+test("the advertised Bash example gives a model the same listing as a direct call", async () => {
+  const files = initialFiles();
+  const listing = executeTool(files, { name: "bash", arguments: { command: "ls" } });
+  const example = wrapped('[bash(command="ls")]');
+  const answer = await runHarness(module, request, {
+    signal: new AbortController().signal,
+    execute: (call) => executeTool(files, call),
+    generate: ({ messages }) => {
+      if (messages.at(-1).role === "tool") {
+        assert.equal(messages.at(-1).content, listing);
+        return "Listed the workspace.";
+      }
+      assert.ok(messages[0].content.includes(example));
+      return example;
+    },
+  });
+  assert.equal(answer, "Listed the workspace.");
+});
+
 test("compiled Corduroy dispatches four tools, journals them and returns their results to the model", async () => {
   const files = initialFiles();
   const calls = [
