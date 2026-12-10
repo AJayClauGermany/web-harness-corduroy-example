@@ -88,7 +88,7 @@
     ],
     [
       "Send a message",
-      "The first turn downloads LFM2.5-350M. It runs on WebGPU when available and can also use your CPU. Try asking it to write a file and count the lines with bash.",
+      "The first turn loads your selected model. The default downloads LFM2.5-350M. It runs on WebGPU when available and can also use your CPU. Try asking it to write a file and count the lines with bash.",
     ],
     [
       "Follow the turn",

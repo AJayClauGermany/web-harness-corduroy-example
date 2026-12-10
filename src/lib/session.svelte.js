@@ -1,5 +1,12 @@
-import { initialFiles, defaults, makeRequest, attachmentText } from "./workbench.js";
-import { modelName, BrowserProvider } from "./provider.js";
+import {
+  initialFiles,
+  defaults,
+  makeRequest,
+  attachmentText,
+  defaultModelName,
+} from "./workbench.js";
+import { BrowserProvider } from "./provider.js";
+import { inspectLocalModel } from "./local-model.js";
 import { visiblePrefix } from "./model-protocol.js";
 import { executeTool } from "./workspace-tools.js";
 import { runHarness } from "./harness.js";
@@ -33,6 +40,10 @@ export class Session {
   token = $state("");
   runtime = $state("auto");
   device = $state("");
+  localModel = $state.raw(null);
+  modelName = $derived(this.localModel?.name ?? defaultModelName);
+  variant = $state.raw(null);
+  importError = $state("");
   provider = new BrowserProvider();
   modelState = $state("Unloaded");
   loadText = $state("");
@@ -83,13 +94,42 @@ export class Session {
     this.settings[key] = value;
     this.record("config", "config.update", key + " = " + value);
   }
-  changeRuntime(value) {
+  async importModel(readEntries) {
+    if (this.active) return;
+    this.active = true;
+    this.controller = new AbortController();
+    this.importError = "";
+    try {
+      const model = await inspectLocalModel(await readEntries());
+      this.controller.signal.throwIfAborted();
+      this.selectModel(model);
+    } catch (error) {
+      this.importError = this.controller.signal.aborted
+        ? "Model selection cancelled."
+        : error.message;
+    } finally {
+      this.controller = undefined;
+      this.active = false;
+    }
+  }
+  selectModel(model, variant = model?.variants[0]) {
+    this.unloadModel();
+    this.localModel = model;
+    this.variant = variant ?? null;
+    this.importError = "";
+    this.record("model", "model.select", "Selected " + this.modelName + " for this session.");
+  }
+  unloadModel() {
     this.provider.dispose();
-    this.runtime = value;
     this.device = "";
     this.modelState = "Unloaded";
     this.error = "";
     this.loadText = "";
+    this.progress = 0;
+  }
+  changeRuntime(value) {
+    this.unloadModel();
+    this.runtime = value;
     this.record(
       "model",
       "runtime.select",
@@ -144,14 +184,22 @@ export class Session {
     this.modelState = "Loading";
     this.progress = 0;
     this.loadText = "Loading browser runtime…";
-    this.record("model", "model.load", "Loading " + modelName + " on this device.");
+    this.record("model", "model.load", "Loading " + this.modelName + " on this device.");
     try {
-      this.device = await this.provider.request({ type: "load", preference }, signal, (event) => {
-        this.loadText = event.label;
-        this.progress = Math.max(0, Math.min(1, event.progress || 0));
-      });
+      this.device = await this.provider.request(
+        {
+          type: "load",
+          preference,
+          local: this.localModel && { files: this.localModel.files, dtype: this.variant.dtype },
+        },
+        signal,
+        (event) => {
+          this.loadText = event.label;
+          this.progress = Math.max(0, Math.min(1, event.progress || 0));
+        },
+      );
       this.modelState = "Ready";
-      this.record("model", "model.ready", modelName + " is ready on " + this.device + ".");
+      this.record("model", "model.ready", this.modelName + " is ready on " + this.device + ".");
     } catch (error) {
       this.modelState = "Unloaded";
       throw error;
@@ -182,7 +230,12 @@ export class Session {
       this.messages.push({ role: "user", content: text });
       this.record("chat", "message.receive", text, { stage: 0 });
       this.stage = 1;
-      const request = makeRequest(this.messages, this.file, this.settings);
+      const request = makeRequest(
+        this.messages,
+        this.file,
+        this.settings,
+        this.localModel?.architecture,
+      );
       this.turnContext = {
         input: text,
         history: request.messages.length - 2,
@@ -201,11 +254,13 @@ export class Session {
       );
       this.checkCredential();
       this.stage = 2;
-      await this.prepare(signal);
       this.messages.push({ role: "assistant", content: "" });
       reply = this.messages[this.messages.length - 1];
       reply.content = await runHarness(await harnessModule(), request, {
         signal,
+        max_turns: this.settings.max_turns,
+        model: this.modelName,
+        modelType: this.localModel?.architecture,
         execute: (call) => executeTool(this.files, call),
         onEvent: ({ topic, payload }) => {
           this.record("harness", topic, "Corduroy workspace tool event.", {
@@ -215,6 +270,7 @@ export class Session {
         },
         generate: async (modelRequest) => {
           this.stage = 2;
+          await this.prepare(signal);
           this.record("harness", "request.send", "Corduroy called the browser model.", {
             stage: 2,
             payload: JSON.stringify(modelRequest, null, 2),
@@ -234,6 +290,7 @@ export class Session {
                       ...event,
                       requestId,
                       device: this.device,
+                      model: this.modelName,
                       status: "Generating",
                     });
                     pass = this.passes.at(-1);
@@ -263,7 +320,7 @@ export class Session {
                   raw += event.text;
                   this.stage = 3;
                   this.chunks++;
-                  reply.content = visiblePrefix(raw);
+                  reply.content = visiblePrefix(raw, this.localModel?.architecture);
                   this.record("model", "stream.delta", event.text, { stage: 3 });
                 },
               );
@@ -302,7 +359,7 @@ export class Session {
       this.error = signal.aborted
         ? "Generation stopped."
         : cause?.message || "The local runtime could not complete the request.";
-      if (/fetch|network|module script|load failed/i.test(this.error)) {
+      if (!this.localModel && /fetch|network|module script|load failed/i.test(this.error)) {
         this.error =
           "Browser model assets could not load. Check the connection for the first download and retry. " +
           this.error;

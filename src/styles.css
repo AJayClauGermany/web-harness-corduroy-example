@@ -697,6 +697,26 @@ button:disabled:not(.send) {
   color: var(--muted);
   font: 10.5px var(--mono);
 }
+.model-import {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 9px;
+}
+.model-import small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.model-body.dragging {
+  outline: 2px dashed currentColor;
+  outline-offset: -3px;
+  background: #edf2ff;
+}
+.model-name b,
+.panel-details dd {
+  overflow-wrap: anywhere;
+}
 .help-text {
   margin: 10px 0;
   font-size: 12px;
@@ -708,6 +728,20 @@ button:disabled:not(.send) {
 .settings {
   overflow: auto;
   padding: 3px 13px;
+}
+.settings fieldset {
+  border: 0;
+  margin: 0;
+  padding: 4px 0;
+  min-width: 0;
+}
+.settings legend {
+  padding: 5px 0 0;
+  color: var(--muted);
+  font: 11px var(--mono);
+}
+.settings input[type="number"] {
+  width: 11ch;
 }
 .settings label,
 .runtime-select {
@@ -732,6 +766,7 @@ button:disabled:not(.send) {
   accent-color: #785aa6;
 }
 .settings output,
+.settings input[type="number"],
 .settings select,
 .runtime-select select {
   font: 11px var(--mono);

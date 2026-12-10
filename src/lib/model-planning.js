@@ -21,7 +21,7 @@ export async function generateWithPlanning(request, generate, report) {
   const text = draft.trimEnd();
   const plan = (text.endsWith(endOfMessage) ? text.slice(0, -endOfMessage.length) : text).trim();
   // A draft containing model control tokens is unusable as plain-text guidance.
-  if (!plan || plan.includes("<|")) return generate(request, true);
+  if (!plan || plan.includes("<|") || plan.includes("<tool_call>")) return generate(request, true);
 
   return generate(
     {

@@ -4,9 +4,31 @@ Open the built `dist/index.html` directly in a modern browser, or put it on an H
 
 The first **Load model** or model chat turn downloads Transformers.js, its ONNX runtime, and the 4-bit **LFM2.5-350M** model. Budget about 294 MB for the weights plus the tokenizer and runtime. The browser can reuse cached assets on later visits. First use needs internet access, and cache retention depends on the browser. **Auto** tries WebGPU, then WebAssembly on the CPU if GPU initialization or generation fails. Select **CPU** to use it directly. [Quantized model and usage](https://huggingface.co/onnx-community/LFM2.5-350M-ONNX)
 
+## Load a model from your computer
+
+In **Local model**, choose a folder or drop it onto the panel. If the model files are together in one directory you can also use **Choose files** and select them all. Select **Load model** or send a chat message to start inference. Expand the panel to inspect the architecture, context window, weight size and available weight variants. **Use default** switches back to LFM2.5-350M. A reload or new session clears the selection.
+
+Use a **Transformers.js-compatible ONNX chat model**. The browser needs the model configuration, tokenizer, chat template (embedded or separate), ONNX graph and any external weight data. GGUF and safetensors need a different runtime. The selected files stay on your device. First use still needs internet access for Transformers.js and ONNX Runtime.
+
+For **LFM3-1.7B**, the published WebGPU example uses **q4f16**. Download the root JSON files and chat template, plus just the q4f16 graph and its matching data file (about 1.09 GB of weights). With the Hugging Face CLI, this downloads that subset into a folder you can select directly. [Model card](https://huggingface.co/onnx-community/LFM3-1.7B-ONNX#inference) · [Weight files](https://huggingface.co/onnx-community/LFM3-1.7B-ONNX/tree/main/onnx)
+
+```sh
+hf download onnx-community/LFM3-1.7B-ONNX \
+  --include '*.json' 'chat_template.jinja' 'onnx/model_q4f16.onnx*' \
+  --local-dir LFM3-1.7B-ONNX
+```
+
+Leave **Runtime** on **Auto** to try WebGPU. Device memory and backend support determine which variants can run. Temperature, output tokens and optional planning use the existing **Configuration** controls. The workbench understands the LFM2 and LFM3 tool-call formats.
+
+## Configure the turn limit
+
+**Configuration → Max model turns per run** sets Corduroy’s `max_turns` for each chat message. The workbench starts at **6**. Enter a larger whole number for longer tasks. A value of **0** stops the run before the first model request. A request can produce several tool calls. Asking the model again with their results uses one more turn.
+
+The WebAssembly bridge applies the value with `Harness::with_max_turns` and passes the selected model name to `Harness::with_model`. **Temperature** and **Max tokens per response** are browser-provider settings corresponding to `temperature` and `max_tokens`. Planning, file attachment, and the session token are workbench features. The optional planning pass runs inside the first provider request and shares that harness turn.
+
 ## Trace a tool call
 
-**Configuration → Plan before acting** gives the same 350M model one extra local pass at the start of a model turn. It drafts up to three steps before the harness enables tool execution. The worker uses a separate budget of up to 96 tokens for this pass. Chat shows the resulting action or answer, and the log records when planning starts and finishes. The option defaults to off. Liquid AI publishes a separate checkpoint for native reasoning. [350M chat template](https://huggingface.co/onnx-community/LFM2.5-350M-ONNX/blob/main/chat_template.jinja) · [Liquid AI Thinking model](https://docs.liquid.ai/lfm/models/lfm25-1.2b-thinking)
+**Configuration → Plan before acting** gives the selected model one extra local pass at the start of a model turn. It drafts up to three steps before the harness enables tool execution. The worker uses a separate budget of up to 96 tokens for this pass. Chat shows the resulting action or answer, and the log records when planning starts and finishes. The option defaults to off. Liquid AI publishes a separate checkpoint for native reasoning. [350M chat template](https://huggingface.co/onnx-community/LFM2.5-350M-ONNX/blob/main/chat_template.jinja) · [Liquid AI Thinking model](https://docs.liquid.ai/lfm/models/lfm25-1.2b-thinking)
 
 Type `!ls` in chat to list the example files immediately, even before loading the model. Try `!echo hello > hello.txt` followed by `!cat hello.txt`. Direct commands use the same in-memory Bash tool the model calls. Output and errors appear under **Workspace shell** and in **Session log**. These manual checks stay out of model history.
 
@@ -25,9 +47,9 @@ Use Node.js 24 and pnpm 10.16.0. Run `pnpm install` followed by `pnpm dev` for d
 
 - `src/lib/session.svelte.js` connects the panels, session settings, event log, and cancellation.
 - `src/lib/HarnessTrace.svelte` displays token counts measured in the model worker. `src/lib/PanelDetails.svelte` contains the expanded panel statistics and log export.
-- `harness-wasm/src/lib.rs` embeds the upstream Rust harness, registers the browser tools and provider, and forwards native tool events. Each chat turn gets a fresh WASM instance, the recent chat history, and up to six model requests.
+- `harness-wasm/src/lib.rs` embeds the upstream Rust harness, registers the browser tools and provider, and forwards native tool events. Each chat turn gets a fresh WASM instance, the recent chat history, and its configured model-turn budget.
 - `src/lib/harness.js` passes model requests and tool results across the WASM boundary. `src/lib/workspace-tools.js` implements the workspace operations.
-- `src/lib/model-worker.js` runs pinned Transformers.js 4.0.0 and LFM2.5-350M inference in a dedicated worker. `src/lib/model-protocol.js` decodes tool calls as data.
+- `src/lib/model-worker.js` uses Transformers.js 4.0.0 for the default and 4.3.2 for local ONNX imports in a dedicated worker. `src/lib/model-protocol.js` decodes tool calls as data.
 - `pnpm test` exercises the compiled WASM with a scripted provider, including tool dispatch, follow-up requests, cancellation and turn limits. `pnpm check` runs the repository's format, lint and Svelte checks.
 
 ### Rebuild the harness

@@ -1,7 +1,5 @@
 import ModelWorker from "./model-worker.js?worker&inline";
 
-export const modelName = "LFM2.5-350M";
-
 export class BrowserProvider {
   worker;
 

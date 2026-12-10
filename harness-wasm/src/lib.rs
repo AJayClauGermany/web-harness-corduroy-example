@@ -66,7 +66,7 @@ impl Provider for BrowserModel {
         })).collect();
         send(
             0,
-            json!({"system": req.system, "messages": messages, "tools": tools}),
+            json!({"model": req.model, "system": req.system, "messages": messages, "tools": tools}),
         );
         let reply =
             poll_fn(|_| REPLY.with_borrow_mut(|r| r.take().map_or(Poll::Pending, Poll::Ready)))
@@ -93,11 +93,13 @@ async fn run(config: Value) -> Result<String, String> {
     events.subscribe("tool/*", |event| {
         send(3, json!({"topic":event.topic,"payload":event.payload}));
     });
+    let max_turns: u32 = serde_json::from_value(config["max_turns"].clone())
+        .map_err(|_| "max_turns must be a whole number from 0 to 4294967295")?;
     let harness = Harness::resume(Arc::new(BrowserModel), Arc::new(events))
         .map_err(|e| e.to_string())?
         .with_system_prompt(config["system"].as_str().expect("system prompt"))
-        .with_model("LFM2.5-350M")
-        .with_max_turns(6);
+        .with_model(config["model"].as_str().ok_or("model must be a string")?)
+        .with_max_turns(max_turns);
     for tool in config["tools"].as_array().expect("tool list") {
         let name = tool["name"].as_str().expect("tool name").to_owned();
         let spec = ToolSpec::new(
@@ -132,6 +134,10 @@ async fn run(config: Value) -> Result<String, String> {
         .map_err(|e| e.to_string())?;
     match outcome.status {
         Status::Finished { answer } => Ok(answer),
+        Status::TurnLimitReached => Err(format!(
+            "{} ({max_turns}). Change Max model turns per run in Configuration.",
+            outcome.status
+        )),
         other => Err(other.to_string()),
     }
 }

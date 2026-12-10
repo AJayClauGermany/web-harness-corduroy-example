@@ -1,21 +1,25 @@
 import { generateWithPlanning } from "./model-planning.js";
+import { mountLocalModel } from "./local-model.js";
 
-const modelId = "onnx-community/LFM2.5-350M-ONNX";
+const defaultModelId = "onnx-community/LFM2.5-350M-ONNX";
 const revision = "5bb751bafef7d2aec15bd0db1a2f179d7a7f7397";
-const library =
-  "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.0.0/dist/transformers.min.js";
+
 let runtime;
 let model;
 let tokenizer;
 let device;
 
-async function load(preference) {
+async function load({ preference, local }) {
   if (model) return device;
+  const version = local ? "4.3.2" : "4.0.0";
+  const library = `https://cdn.jsdelivr.net/npm/@huggingface/transformers@${version}/dist/transformers.min.js`;
+  const modelId = local ? "selected" : defaultModelId;
   runtime = await import(/* @vite-ignore */ library);
-  runtime.env.allowLocalModels = false;
+  if (local) mountLocalModel(runtime.env, local.files);
+  else runtime.env.allowLocalModels = false;
   runtime.env.backends.onnx.wasm.numThreads = 1;
   const options = {
-    revision,
+    ...(local ? { local_files_only: true } : { revision }),
     progress_callback(event) {
       if (event.status === "progress")
         self.postMessage({
@@ -26,11 +30,17 @@ async function load(preference) {
     },
   };
   tokenizer = await runtime.AutoTokenizer.from_pretrained(modelId, options);
+  if (local && !tokenizer.chat_template) {
+    const template = local.files.get("chat_template.jinja");
+    if (!template)
+      throw new Error("Include chat_template.jinja or a chat_template in tokenizer_config.json.");
+    tokenizer.chat_template = await template.text();
+  }
   async function initialize(backend) {
     model = await runtime.AutoModelForCausalLM.from_pretrained(modelId, {
       ...options,
       device: backend,
-      dtype: "q4",
+      dtype: local?.dtype ?? "q4",
     });
     device = backend;
   }
@@ -55,6 +65,7 @@ async function load(preference) {
 async function generate({ messages, tools, temperature, max_tokens }, stream) {
   const inputs = tokenizer.apply_chat_template(messages, {
     tools,
+    ...(model.config.model_type === "lfm3" && { enable_thinking: false }),
     add_generation_prompt: true,
     tokenize: true,
     return_dict: true,
@@ -93,7 +104,7 @@ self.onmessage = async ({ data }) => {
   try {
     const value =
       data.type === "load"
-        ? await load(data.preference)
+        ? await load(data)
         : await generateWithPlanning(data.request, generate, (type) => self.postMessage({ type }));
     self.postMessage({ type: "done", value });
   } catch (cause) {

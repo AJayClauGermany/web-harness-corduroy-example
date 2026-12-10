@@ -45,8 +45,34 @@ function nativeCalls(source) {
   return calls;
 }
 
-export function parseCompletion(raw) {
+function lfm3Completion(content) {
+  const calls = [];
+  const text = content
+    .replace(/<tool_call>([\s\S]*?)<\/tool_call>/g, (_, body) => {
+      const fn = /^\s*<function=(\w+)>([\s\S]*?)<\/function>\s*$/.exec(body);
+      if (!fn || calls.length >= 8) throw new Error("Invalid LFM3 tool call.");
+      const args = Object.create(null);
+      const rest = fn[2].replace(
+        /<parameter=(\w+)>\n?([\s\S]*?)\n?<\/parameter>/g,
+        (_, key, value) => {
+          if (Object.hasOwn(args, key)) throw new Error("Duplicate tool argument.");
+          args[key] = value;
+          return "";
+        },
+      );
+      if (rest.trim()) throw new Error("Invalid LFM3 tool arguments.");
+      calls.push({ name: fn[1], arguments: args });
+      return "";
+    })
+    .trim();
+  if (/<\/?tool_call>/.test(text) || (!text && !calls.length))
+    throw new Error("Incomplete LFM3 response. Try increasing Max tokens per response.");
+  return { text, calls };
+}
+
+export function parseCompletion(raw, modelType) {
   const content = raw.replace(/<\|im_end\|>\s*$/, "").trim();
+  if (modelType === "lfm3") return lfm3Completion(content);
   const start = content.indexOf(callStart);
   if (start < 0) {
     if (!content || content.includes(callEnd))
@@ -55,7 +81,7 @@ export function parseCompletion(raw) {
   }
   const end = content.indexOf(callEnd, start + callStart.length);
   if (end < 0 || content.indexOf(callStart, start + callStart.length) >= 0)
-    throw new Error("Incomplete or malformed tool call. Try increasing Max output tokens.");
+    throw new Error("Incomplete or malformed tool call. Try increasing Max tokens per response.");
   const payload = content.slice(start + callStart.length, end).trim();
   let calls;
   try {
@@ -85,8 +111,8 @@ export function parseCompletion(raw) {
 
 // A tokenizer chunk may stop in the middle of a marker. Hide protocol tokens
 // from the chat preview while the full raw completion goes to the harness.
-export function visiblePrefix(raw) {
-  for (const marker of [callStart, endOfMessage]) {
+export function visiblePrefix(raw, modelType) {
+  for (const marker of [modelType === "lfm3" ? "<tool_call>" : callStart, endOfMessage]) {
     const index = raw.indexOf(marker);
     if (index >= 0) raw = raw.slice(0, index);
     for (let n = Math.min(marker.length - 1, raw.length); n > 0; n--) {

@@ -1,5 +1,6 @@
 <script>
   import { attachmentText, contextLimits, elapsed, panels } from "./workbench.js";
+  import { weightSize } from "./local-model.js";
   import { workspaceTools } from "./workspace-tools.js";
 
   let { panel, session, inspect } = $props();
@@ -119,6 +120,10 @@
       {@render activity("Recent credential events", session.logRows.filter((r) => r.event.source === "vault").slice(-5))}
     {/if}
   {:else if panel === "config"}
+    <section>
+      <h3>Turn budget</h3>
+      <p>Corduroy allows {session.settings.max_turns} model requests per run. Each follow-up after a tool result uses another request. The optional planning pass shares the first request.</p>
+    </section>
     {@render facts("Context limits", [
       ["Chat messages including input", contextLimits.messages],
       ["Text per message", number(contextLimits.messageUnits) + " UTF-16 units"],
@@ -126,6 +131,31 @@
     ])}
     {@render activity("Recent configuration changes", session.logRows.filter((r) => r.event.source === "config").slice(-5))}
   {:else if panel === "model"}
+    {@const local = session.localModel}
+    {@render facts("Model files", [
+      ["Source", local ? "This device · current session" : "Default · Hugging Face"],
+      ["Model", session.modelName],
+      ["Weights", session.variant ? session.variant.name + " · " + weightSize(session.variant.bytes) : "q4 · 294 MB"],
+      ...(local ? [["Architecture", local.architecture]] : []),
+      ...(Number.isSafeInteger(local?.contextWindow) ? [["Context window", number(local.contextWindow) + " tokens"]] : []),
+      ...(Number.isSafeInteger(local?.layers) ? [["Layers", number(local.layers)]] : []),
+      ...(Number.isSafeInteger(local?.vocabulary) ? [["Vocabulary", number(local.vocabulary) + " tokens"]] : []),
+    ])}
+    {#if !local}
+      <section>
+        <h3>Local model format</h3>
+        <p>Choose a Transformers.js ONNX chat export with its config, tokenizer, chat template and matching weight data. For LFM3-1.7B on WebGPU, use the q4f16 variant.</p>
+        <a href="https://huggingface.co/onnx-community/LFM3-1.7B-ONNX/tree/main" target="_blank" rel="noreferrer">LFM3-1.7B model files ↗</a>
+      </section>
+    {/if}
+    {#if local && local.variants.length > 1}
+      <label class="runtime-select">Weight variant
+        <select disabled={session.active} value={session.variant.dtype}
+          onchange={(e) => session.selectModel(local, local.variants.find(v => v.dtype === e.currentTarget.value))}>
+          {#each local.variants as variant}<option value={variant.dtype}>{variant.dtype} · {weightSize(variant.bytes)}</option>{/each}
+        </select>
+      </label>
+    {/if}
     {@render facts("Execution", [
       ["Backend", session.device === "wasm" ? "CPU · WebAssembly" : session.device === "webgpu" ? "WebGPU" : "Awaiting load"],
       ["Generation", session.settings.temperature === 0 ? "Greedy" : "Sampling"],
@@ -134,7 +164,7 @@
     {#if session.passes.length}
       {@const pass = session.passes.at(-1)}
       {@render facts("Latest model pass", [
-        ["Phase", pass.phase], ["Status", pass.status], ["Prompt tokens", number(pass.inputTokens)],
+        ["Model", pass.model], ["Phase", pass.phase], ["Status", pass.status], ["Prompt tokens", number(pass.inputTokens)],
         ["Generated tokens", pass.outputTokens ?? "—"],
         ...(pass.contextWindow ? [["Model context window", number(pass.contextWindow) + " tokens"]] : [])
       ])}

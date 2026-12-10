@@ -3,11 +3,35 @@
   import Icon from "./Icon.svelte";
   import SessionLog from "./SessionLog.svelte";
   import { stages } from "./workbench.js";
-  import { modelName } from "./provider.js";
+  import { droppedFiles, pickedFiles, weightSize } from "./local-model.js";
   let { panel, session, open, inspect } = $props();
   let history = $state();
   let treeOpen = $state(true);
   let chatInput = $state();
+  let folderInput = $state();
+  let filesInput = $state();
+  let dragging = $state(false);
+  let turnLimitError = $state("");
+  function setTurnLimit(event) {
+    const input = event.currentTarget;
+    if (!input.validity.valid) {
+      input.value = String(session.settings.max_turns);
+      turnLimitError = "Enter a whole number from 0 to 4,294,967,295.";
+      return;
+    }
+    turnLimitError = "";
+    session.changeSetting("max_turns", input.valueAsNumber);
+  }
+  function pick(event) {
+    const entries = pickedFiles(event.currentTarget.files);
+    event.currentTarget.value = "";
+    if (entries.length) session.importModel(() => entries);
+  }
+  function drop(event) {
+    event.preventDefault();
+    dragging = false;
+    if (!session.active) session.importModel(() => droppedFiles(event.dataTransfer));
+  }
   function send() {
     if (!session.draft.trim() || session.active) return;
     const message = session.draft.trim();
@@ -182,63 +206,89 @@
   <div class="panel-foot"><Icon name="lock" size={12} />Session only</div>
 {:else if panel === "config"}
   <div class="settings">
-    <label
-      >Temperature <span
-        ><input
-          aria-label="Temperature"
-          type="range"
+    <fieldset>
+      <legend>Corduroy harness</legend>
+      <label title="Maximum model requests for one chat message. Zero stops before the first request.">
+        Max model turns per run
+        <input
+          type="number"
           min="0"
-          max="1"
-          step="0.1"
+          max="4294967295"
+          step="1"
+          required
           disabled={session.active}
-          value={session.settings.temperature}
-          onchange={(e) => session.changeSetting("temperature", +e.currentTarget.value)}
-        /><output>{session.settings.temperature.toFixed(1)}</output></span
-      ></label
-    >
-    <label
-      >Max output tokens <select
-        disabled={session.active}
-        value={session.settings.maxTokens}
-        onchange={(e) => session.changeSetting("maxTokens", +e.currentTarget.value)}
-        >{#each [64, 128, 256] as n}<option value={n}>{n}</option>{/each}</select
-      ></label
-    >
-    <label title="Use one extra local model pass to plan before the first action.">
-      Plan before acting <input
-        class="switch"
-        type="checkbox"
-        disabled={session.active}
-        checked={session.settings.planBeforeActing}
-        onchange={(e) => session.changeSetting("planBeforeActing", e.currentTarget.checked)}
-      /></label
-    >
-    <label
-      >Attach selected file <input
-        class="switch"
-        type="checkbox"
-        disabled={session.active}
-        checked={session.settings.attachFile}
-        onchange={(e) => session.changeSetting("attachFile", e.currentTarget.checked)}
-      /></label
-    >
-    <label
-      >Require session token <input
-        class="switch"
-        type="checkbox"
-        disabled={session.active}
-        checked={session.settings.requireToken}
-        onchange={(e) => session.changeSetting("requireToken", e.currentTarget.checked)}
-      /></label
-    >
+          value={session.settings.max_turns}
+          onchange={setTurnLimit}
+        />
+      </label>
+      {#if turnLimitError}<div class="error" role="alert">{turnLimitError}</div>{/if}
+    </fieldset>
+    <fieldset>
+      <legend>Model provider</legend>
+      <label
+        >Temperature <span
+          ><input
+            aria-label="Temperature"
+            type="range"
+            min="0"
+            max="2"
+            step="0.1"
+            disabled={session.active}
+            value={session.settings.temperature}
+            onchange={(e) => session.changeSetting("temperature", +e.currentTarget.value)}
+          /><output>{session.settings.temperature.toFixed(1)}</output></span
+        ></label
+      >
+      <label
+        >Max tokens per response <select
+          disabled={session.active}
+          value={session.settings.maxTokens}
+          onchange={(e) => session.changeSetting("maxTokens", +e.currentTarget.value)}
+          >{#each [64, 128, 256] as n}<option value={n}>{n}</option>{/each}</select
+        ></label
+      >
+    </fieldset>
+    <fieldset>
+      <legend>Workbench</legend>
+      <label title="Use one extra local model pass to plan before the first action.">
+        Plan before acting <input
+          class="switch"
+          type="checkbox"
+          disabled={session.active}
+          checked={session.settings.planBeforeActing}
+          onchange={(e) => session.changeSetting("planBeforeActing", e.currentTarget.checked)}
+        /></label
+      >
+      <label
+        >Attach selected file <input
+          class="switch"
+          type="checkbox"
+          disabled={session.active}
+          checked={session.settings.attachFile}
+          onchange={(e) => session.changeSetting("attachFile", e.currentTarget.checked)}
+        /></label
+      >
+      <label
+        >Require session token <input
+          class="switch"
+          type="checkbox"
+          disabled={session.active}
+          checked={session.settings.requireToken}
+          onchange={(e) => session.changeSetting("requireToken", e.currentTarget.checked)}
+        /></label
+      >
+    </fieldset>
   </div>
 {:else if panel === "model"}
-  <div class="pad model-body">
+  <section class="pad model-body" aria-label="Model selection" class:dragging
+    ondragover={(event) => { event.preventDefault(); dragging = !session.active; }}
+    ondragleave={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) dragging = false; }}
+    ondrop={drop}>
     <div class="model-name">
       <div class="model-tile"><Icon name="cpu" size={24} /></div>
       <div>
-        <b>{modelName}</b>
-        <p>4-bit · 294 MB weights</p>
+        <b>{session.modelName}</b>
+        <p>{session.variant ? session.variant.dtype + " · " + weightSize(session.variant.bytes) + " local weights" : "4-bit · 294 MB weights"}</p>
       </div>
     </div>
     <label class="runtime-select"
@@ -263,8 +313,19 @@
             : "Load model"}</button
         ><span>{session.chunks} chunks</span>
       </div>{/if}
-    {#if session.error && session.turns === 0}<div class="error">{session.error}</div>{/if}
-  </div>
+    <div class="model-import">
+      <input hidden type="file" multiple webkitdirectory bind:this={folderInput} onchange={pick} />
+      <input hidden type="file" multiple bind:this={filesInput} onchange={pick} />
+      <button class="small-btn" disabled={session.active} onclick={() => folderInput.click()}>Choose folder</button>
+      <button class="small-btn" disabled={session.active} onclick={() => filesInput.click()}>Choose files</button>
+      <small>or drop an ONNX model folder here</small>
+      {#if session.localModel}
+        <button class="small-btn" disabled={session.active} onclick={() => session.selectModel(null)}>Use default</button>
+      {/if}
+    </div>
+    {#if session.importError}<div class="error" role="alert">{session.importError}</div>{/if}
+    {#if session.error && session.modelState !== "Ready"}<div class="error">{session.error}</div>{/if}
+  </section>
   <div class="panel-foot">
     <i class={"dot " + (session.modelState === "Ready" ? "green" : "")}
     ></i>{session.modelState}{session.device ? (session.device === "webgpu" ? " · WebGPU" : " · CPU") : ""}<span class="end">Local inference</span>

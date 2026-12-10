@@ -43,7 +43,9 @@ export function initialFiles() {
     },
   ];
 }
+export const defaultModelName = "LFM2.5-350M";
 export const defaults = {
+  max_turns: 6,
   temperature: 0.1,
   maxTokens: 128,
   attachFile: true,
@@ -57,14 +59,16 @@ export function attachmentText(file, settings) {
   return settings.attachFile && file ? file.text.slice(0, contextLimits.fileUnits) : "";
 }
 
-export function makeRequest(messages, file, settings) {
+export function makeRequest(messages, file, settings, modelType) {
   const context =
     settings.attachFile && file
       ? "\nSelected workspace file: " + file.name + "\n" + attachmentText(file, settings)
       : "";
   const prompt =
     "You are the local assistant in the Corduroy workbench. Use tools to carry out requests in /workspace. " +
-    `To list files, call ${callStart}[bash(command="ls")]${callEnd}. ` +
+    (modelType === "lfm3"
+      ? "To list files, use the bash tool with the command ls. "
+      : `To list files, call ${callStart}[bash(command="ls")]${callEnd}. `) +
     "Wait for the tool result, then answer using its output.";
   return {
     ...(settings.planBeforeActing && {

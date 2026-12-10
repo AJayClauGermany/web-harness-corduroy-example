@@ -146,6 +146,41 @@ test("tool errors return to the model and repeated calls hit Corduroy's turn lim
   assert.equal(requests, 6);
 });
 
+test("Corduroy applies the configured budget to a single run, including its final answer", async () => {
+  for (const max_turns of [0, 2, 7]) {
+    let requests = 0;
+    let executions = 0;
+    const result = runHarness(module, request, {
+      max_turns,
+      model: "LFM3-1.7B",
+      signal: new AbortController().signal,
+      generate: (input) => {
+        assert.equal(input.model, "LFM3-1.7B");
+        assert.equal(Object.hasOwn(input, "max_turns"), false);
+        requests++;
+        return requests === 7 ? "Finished." : wrapped('[bash(command="pwd")]');
+      },
+      execute: (call) => {
+        executions++;
+        return executeTool([], call);
+      },
+    });
+    if (max_turns === 7) assert.equal(await result, "Finished.");
+    else await assert.rejects(result, /turn limit reached/);
+    assert.equal(requests, max_turns);
+    assert.equal(executions, Math.min(max_turns, 6));
+  }
+});
+
+test("the WebAssembly bridge rejects values outside Corduroy's unsigned turn count", async () => {
+  for (const max_turns of [-1, 1.5, 2 ** 32, null]) {
+    await assert.rejects(
+      runHarness(module, request, { max_turns, signal: new AbortController().signal }),
+      /max_turns must be a whole number/,
+    );
+  }
+});
+
 test("aborting a pending model request prevents tool side effects", async () => {
   const controller = new AbortController();
   let executed = false;
@@ -200,4 +235,37 @@ test("shell and file tools share one confined workspace with literal replacement
   ])
     assert.throws(() => run(command));
   assert.equal(files.length, 1);
+});
+
+test("LFM3 tool calls round trip through Corduroy and the selected model's message format", async () => {
+  const files = initialFiles();
+  const input = makeRequest(
+    [{ role: "user", content: "Write a greeting" }],
+    null,
+    defaults,
+    "lfm3",
+  );
+  const tool =
+    "<tool_call>\n<function=write>\n<parameter=path>\nhi.txt\n</parameter>\n<parameter=content>\nHi!\nHello!\n</parameter>\n</function>\n</tool_call>";
+  assert.doesNotMatch(input.messages[0].content, /tool_call_start/);
+  assert.equal(visiblePrefix("One moment.<tool_ca", "lfm3"), "One moment.");
+  assert.throws(() => parseCompletion(tool.replace("</tool_call>", ""), "lfm3"), /Incomplete/);
+  const answer = await runHarness(module, input, {
+    modelType: "lfm3",
+    signal: new AbortController().signal,
+    execute: (call) => executeTool(files, call),
+    generate: async ({ messages }) => {
+      if (messages.at(-1).role === "user") return tool + "<|im_end|>";
+      assert.deepEqual(messages.at(-2).tool_calls, [
+        {
+          type: "function",
+          function: { name: "write", arguments: { path: "hi.txt", content: "Hi!\nHello!" } },
+        },
+      ]);
+      assert.equal(messages.at(-1).role, "tool");
+      return "Done.<|im_end|>";
+    },
+  });
+  assert.equal(answer, "Done.");
+  assert.equal(files.at(-1).text, "Hi!\nHello!");
 });
