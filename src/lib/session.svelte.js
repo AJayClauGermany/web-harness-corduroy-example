@@ -8,7 +8,7 @@ import {
 import { BrowserProvider } from "./provider.js";
 import { inspectLocalModel } from "./local-model.js";
 import { visiblePrefix } from "./model-protocol.js";
-import { executeTool } from "./workspace-tools.js";
+import { Workspace } from "./workspace-tools.js";
 import { runHarness } from "./harness.js";
 import wasmUrl from "./wasm/corduroy.wasm?url&inline";
 
@@ -29,8 +29,10 @@ async function harnessModule() {
 
 export class Session {
   files = $state(initialFiles());
-  fileName = $state("README.md");
-  file = $derived(this.files.find((file) => file.name === this.fileName));
+  workspace = new Workspace(this.files);
+  selectedName = $state("README.md");
+  file = $derived(this.files.find((file) => file.name === this.selectedName) ?? this.files[0]);
+  fileName = $derived(this.file?.name ?? "");
   settings = $state({ ...defaults });
   messages = $state([]);
   draft = $state("");
@@ -44,7 +46,7 @@ export class Session {
   modelName = $derived(this.localModel?.name ?? defaultModelName);
   variant = $state.raw(null);
   importError = $state("");
-  provider = new BrowserProvider();
+  provider;
   modelState = $state("Unloaded");
   loadText = $state("");
   progress = $state(0);
@@ -58,7 +60,17 @@ export class Session {
   sessionId = crypto.randomUUID().slice(0, 8);
   start = performance.now();
   controller;
-  constructor() {
+  constructor(previous) {
+    // The idle worker owns the loaded weights. Each generation receives its
+    // conversation from the new session.
+    this.provider = previous?.provider ?? new BrowserProvider();
+    if (previous) {
+      this.localModel = previous.localModel;
+      this.variant = previous.variant;
+      this.runtime = previous.runtime;
+      this.device = previous.device;
+      this.modelState = previous.modelState;
+    }
     this.record("harness", "session.open", "Opened a new in-memory session.");
     this.record("files", "fs.mount", "Mounted /workspace with three example files.");
     this.record("config", "config.load", "Applied the initial generation and context settings.");
@@ -87,7 +99,7 @@ export class Session {
     }
   }
   selectFile(file) {
-    this.fileName = file.name;
+    this.selectedName = file.name;
     this.record("viewer", "file.open", "Opened /workspace/" + file.name);
   }
   changeSetting(key, value) {
@@ -117,7 +129,7 @@ export class Session {
     this.localModel = model;
     this.variant = variant ?? null;
     this.importError = "";
-    this.record("model", "model.select", "Selected " + this.modelName + " for this session.");
+    this.record("model", "model.select", "Selected " + this.modelName + " for this tab.");
   }
   unloadModel() {
     this.provider.dispose();
@@ -157,26 +169,31 @@ export class Session {
     if (!this.token)
       throw new Error("Issue a session token in Credentials, then send your message again.");
   }
-  runShell(input) {
+  async runShell(input, signal) {
     const command = input.slice(1).trimStart();
     const call = { name: "bash", arguments: { command } };
     const message = { role: "shell", command: input, content: "", failed: false };
+    let result;
     try {
       if (!command) throw new Error("Enter a command after !, for example !ls.");
       this.checkCredential();
       this.record("chat", "shell.command", input, { payload: JSON.stringify(call) });
-      message.content = executeTool(this.files, call);
+      result = await this.workspace.shell(command, signal);
+      message.failed = result.exitCode !== 0;
+      message.content = [
+        result.stdout.trimEnd(),
+        result.stderr.trimEnd(),
+        message.failed ? "Exit code " + result.exitCode : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
     } catch (error) {
       message.content = error.message;
       message.failed = true;
     }
     this.messages.push(message);
     this.record("chat", message.failed ? "shell.error" : "shell.result", input, {
-      payload: JSON.stringify(
-        { command, [message.failed ? "error" : "stdout"]: message.content },
-        null,
-        2,
-      ),
+      payload: JSON.stringify({ command, ...(result ?? { error: message.content }) }, null, 2),
     });
   }
   async prepare(signal, preference = this.runtime) {
@@ -210,15 +227,15 @@ export class Session {
   async run(text = "") {
     if (this.active) return;
     this.error = "";
-    if (text.startsWith("!")) {
-      this.runShell(text);
-      return;
-    }
     this.active = true;
     this.controller = new AbortController();
     const signal = this.controller.signal;
     let reply;
     try {
+      if (text.startsWith("!")) {
+        await this.runShell(text, signal);
+        return;
+      }
       if (!text) {
         await this.prepare(signal);
         return;
@@ -239,7 +256,7 @@ export class Session {
       this.turnContext = {
         input: text,
         history: request.messages.length - 2,
-        file: this.settings.attachFile ? this.fileName : null,
+        file: this.settings.attachFile ? this.file?.name : null,
         fileUnits: attachmentText(this.file, this.settings).length,
         fileTotal: this.file?.text.length ?? 0,
         firstEvent: this.events.length,
@@ -247,7 +264,7 @@ export class Session {
       this.record(
         "harness",
         "context.assemble",
-        this.settings.attachFile
+        this.settings.attachFile && this.file
           ? "Attached /workspace/" + this.fileName
           : "Assembled conversation history.",
         { stage: 1 },
@@ -261,7 +278,7 @@ export class Session {
         max_turns: this.settings.max_turns,
         model: this.modelName,
         modelType: this.localModel?.architecture,
-        execute: (call) => executeTool(this.files, call),
+        execute: (call) => this.workspace.execute(call, signal),
         onEvent: ({ topic, payload }) => {
           this.record("harness", topic, "Corduroy workspace tool event.", {
             stage: 2,
@@ -372,7 +389,8 @@ export class Session {
         stage: this.stage,
       });
     } finally {
-      if (text && this.turnContext) this.turnContext.lastEvent = this.events.length;
+      if (text && !text.startsWith("!") && this.turnContext)
+        this.turnContext.lastEvent = this.events.length;
       this.controller = undefined;
       this.stage = -1;
       this.active = false;

@@ -29,6 +29,7 @@ export async function runHarness(
     tools: workspaceTools,
   });
   let pending;
+  let tool;
   let outcome;
   let callId = 0;
   const wasm = await WebAssembly.instantiate(module, {
@@ -43,14 +44,8 @@ export async function runHarness(
         if (kind === 0) pending = data;
         else if (kind === 2) outcome = data;
         else if (kind === 3) onEvent?.(data);
-        else if (kind === 1) {
-          signal.throwIfAborted();
-          try {
-            input = encode({ output: execute(data) });
-          } catch (error) {
-            input = encode({ error: error.message });
-          }
-        } else throw new Error("Unknown harness callback.");
+        else if (kind === 1) tool = data;
+        else throw new Error("Unknown harness callback.");
       },
     },
   });
@@ -62,6 +57,17 @@ export async function runHarness(
     if (outcome) {
       if (outcome.error) throw new Error(outcome.error);
       return outcome.answer;
+    }
+    if (tool) {
+      try {
+        input = encode({ output: await execute(tool) });
+      } catch (error) {
+        input = encode({ error: error.message });
+      }
+      signal.throwIfAborted();
+      tool = undefined;
+      wasm.exports.supply_reply();
+      continue;
     }
     if (!pending) throw new Error("Harness suspended without a model request.");
     const { model: requestedModel, system, messages, tools } = pending;

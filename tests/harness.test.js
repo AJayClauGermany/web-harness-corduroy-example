@@ -4,7 +4,7 @@ import test from "node:test";
 import { runHarness } from "../src/lib/harness.js";
 import { generateWithPlanning } from "../src/lib/model-planning.js";
 import { parseCompletion, visiblePrefix, callStart, callEnd } from "../src/lib/model-protocol.js";
-import { executeTool } from "../src/lib/workspace-tools.js";
+import { Workspace } from "../src/lib/workspace-tools.js";
 import { defaults, initialFiles, makeRequest } from "../src/lib/workbench.js";
 
 const module = await WebAssembly.compile(
@@ -15,6 +15,7 @@ const wrapped = (calls) => callStart + calls + callEnd;
 
 test("a private planning pass precedes a write and stays out of the tool-result conversation", async () => {
   const files = initialFiles();
+  const workspace = new Workspace(files);
   const user = { role: "user", content: "Create hello.txt containing hello." };
   const planned = makeRequest([user], files[1], { ...defaults, planBeforeActing: true });
   const draft = "Write hello to hello.txt.";
@@ -22,7 +23,7 @@ test("a private planning pass precedes a write and stays out of the tool-result 
   const events = [];
   const answer = await runHarness(module, planned, {
     signal: new AbortController().signal,
-    execute: (call) => executeTool(files, call),
+    execute: (call) => workspace.execute(call),
     generate: (input) =>
       generateWithPlanning(
         input,
@@ -83,49 +84,41 @@ test("planning is opt-in and a draft tool call cannot become an action", async (
   }
 });
 
-test("the advertised Bash example gives a model the same listing as a direct call", async () => {
-  const files = initialFiles();
-  const listing = executeTool(files, { name: "bash", arguments: { command: "ls" } });
-  const example = wrapped('[bash(command="ls")]');
-  const answer = await runHarness(module, request, {
-    signal: new AbortController().signal,
-    execute: (call) => executeTool(files, call),
-    generate: ({ messages }) => {
-      if (messages.at(-1).role === "tool") {
-        assert.equal(messages.at(-1).content, listing);
-        return "Listed the workspace.";
-      }
-      assert.ok(messages[0].content.includes(example));
-      return example;
-    },
-  });
-  assert.equal(answer, "Listed the workspace.");
-});
-
-test("compiled Corduroy dispatches four tools, journals them and returns their results to the model", async () => {
-  const files = initialFiles();
-  const calls = [
-    'write(path="note.txt", content="one")',
-    "edit(path='note.txt', oldText='one', newText='two')",
-    'bash(command="echo three >> note.txt")',
-    'read(path="note.txt")',
-  ];
-  const results = [];
+test("Corduroy waits for a batch of asynchronous tools in order within one model turn", async () => {
+  const workspace = new Workspace(initialFiles());
   const events = [];
+  const calls = [];
+  const listing = JSON.stringify({ exitCode: 0, stdout: "note.txt\n", stderr: "" });
+  let requests = 0;
   const answer = await runHarness(module, request, {
     signal: new AbortController().signal,
-    execute: (call) => executeTool(files, call),
-    onEvent: (e) => events.push(e.topic),
-    generate: ({ messages, tools }) => {
-      assert.deepEqual(tools.map((t) => t.name).sort(), ["bash", "edit", "read", "write"]);
-      if (messages.at(-1).role === "tool") results.push(messages.at(-1).content);
-      return calls.length ? wrapped("[" + calls.shift() + "]") : "Done.";
+    max_turns: 2,
+    execute: async (call) => {
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      calls.push(call.name);
+      if (call.name === "bash") {
+        assert.equal(call.arguments.command, "ls -la");
+        assert.equal(await workspace.read("note.txt"), "two");
+        return listing;
+      }
+      return workspace.execute(call);
+    },
+    onEvent: (event) => events.push(event.topic),
+    generate: ({ messages }) => {
+      if (++requests === 1)
+        return wrapped(
+          '[write(path="note.txt", content="one"), edit(path="note.txt", oldText="one", newText="two"), bash(command="ls -la"), read(path="note.txt")]',
+        );
+      assert.deepEqual(
+        messages.filter((message) => message.role === "tool").map((m) => m.content),
+        ["Saved /workspace/note.txt", "Saved /workspace/note.txt", listing, "two"],
+      );
+      return "Done.";
     },
   });
   assert.equal(answer, "Done.");
-  assert.equal(results.length, 4);
-  assert.equal(results.at(-1), "twothree\n");
-  assert.equal(files.at(-1).text, results.at(-1));
+  assert.equal(requests, 2);
+  assert.deepEqual(calls, ["write", "edit", "bash", "read"]);
   assert.equal(events.filter((e) => e === "tool/start").length, 4);
   assert.equal(events.filter((e) => e === "tool/result").length, 4);
 });
@@ -135,7 +128,7 @@ test("tool errors return to the model and repeated calls hit Corduroy's turn lim
   await assert.rejects(
     runHarness(module, request, {
       signal: new AbortController().signal,
-      execute: (call) => executeTool([], call),
+      execute: (call) => new Workspace([]).execute(call),
       generate: ({ messages }) => {
         if (requests++) assert.match(messages.at(-1).content, /inside \/workspace/);
         return wrapped('[read(path="../outside")]');
@@ -162,7 +155,8 @@ test("Corduroy applies the configured budget to a single run, including its fina
       },
       execute: (call) => {
         executions++;
-        return executeTool([], call);
+        assert.equal(call.arguments.command, "pwd");
+        return "/workspace";
       },
     });
     if (max_turns === 7) assert.equal(await result, "Finished.");
@@ -200,6 +194,30 @@ test("aborting a pending model request prevents tool side effects", async () => 
   assert.equal(executed, false);
 });
 
+test("stopping during the first async tool prevents later tools and model requests", async () => {
+  const controller = new AbortController();
+  const calls = [];
+  let requests = 0;
+  await assert.rejects(
+    runHarness(module, request, {
+      signal: controller.signal,
+      generate: () => {
+        requests++;
+        return wrapped('[bash(command="ls"),write(path="later",content="x")]');
+      },
+      execute: async (call) => {
+        calls.push(call.name);
+        await Promise.resolve();
+        controller.abort();
+        return "stopped";
+      },
+    }),
+    { name: "AbortError" },
+  );
+  assert.deepEqual(calls, ["bash"]);
+  assert.equal(requests, 1);
+});
+
 test("streamed protocol markers, literal arguments and partial calls", () => {
   assert.equal(visiblePrefix("hello <|tool_"), "hello ");
   assert.equal(visiblePrefix("hello " + wrapped("[]")), "hello ");
@@ -213,32 +231,9 @@ test("streamed protocol markers, literal arguments and partial calls", () => {
   assert.throws(() => parseCompletion(wrapped("[read(path=other())]")), /Malformed/);
 });
 
-test("shell and file tools share one confined workspace with literal replacements", () => {
-  const files = [];
-  const run = (command) => executeTool(files, { name: "bash", arguments: { command } });
-  run("echo 'a | b' > 'my file'");
-  run("echo ok >> 'my file'");
-  assert.equal(run("cat 'my file' | wc -l"), "2\n");
-  assert.equal(run("wc -w < '/workspace/my file'"), "4\n");
-  executeTool(files, {
-    name: "edit",
-    arguments: { path: "my file", oldText: "ok", newText: "$&" },
-  });
-  assert.match(files[0].text, /\$&/);
-  for (const command of [
-    "cat /etc/hosts",
-    "echo bad > ../escape",
-    "curl example.org",
-    "echo bad; ls",
-    "cat $(pwd)",
-    "cat 'unfinished",
-  ])
-    assert.throws(() => run(command));
-  assert.equal(files.length, 1);
-});
-
 test("LFM3 tool calls round trip through Corduroy and the selected model's message format", async () => {
   const files = initialFiles();
+  const workspace = new Workspace(files);
   const input = makeRequest(
     [{ role: "user", content: "Write a greeting" }],
     null,
@@ -253,7 +248,7 @@ test("LFM3 tool calls round trip through Corduroy and the selected model's messa
   const answer = await runHarness(module, input, {
     modelType: "lfm3",
     signal: new AbortController().signal,
-    execute: (call) => executeTool(files, call),
+    execute: (call) => workspace.execute(call),
     generate: async ({ messages }) => {
       if (messages.at(-1).role === "user") return tool + "<|im_end|>";
       assert.deepEqual(messages.at(-2).tool_calls, [

@@ -1,5 +1,4 @@
 <script>
-  import { writeFile } from "./lib/workspace-tools.js";
   import { tick } from "svelte";
   import Icon from "./lib/Icon.svelte";
   import Card from "./lib/ui/Card.svelte";
@@ -57,9 +56,10 @@
     eventId = id;
     open("event");
   }
-  function saveFile() {
+  async function saveFile() {
+    if (session.active) return;
     const name = fileName.trim();
-    if (!name || /[/\\]/.test(name) || name === "." || name === "..") {
+    if (!name || (mode === "add" && /[/\\]/.test(name)) || name === "." || name === "..") {
       formError = "Enter a filename without a directory path.";
       return;
     }
@@ -68,12 +68,12 @@
       return;
     }
     try {
-      writeFile(session.files, name, fileText);
+      await session.workspace.write(name, fileText);
     } catch (error) {
       formError = error.message;
       return;
     }
-    session.fileName = name;
+    session.selectedName = name;
     session.record(
       "files",
       mode === "edit" ? "file.write" : "file.create",
@@ -252,13 +252,12 @@
     </div>
   {:else if mode === "new"}
     <div class="dialog-pad">
-      <p>This clears chat, events, files, credentials, and settings for this tab.</p>
+      <p>Start with fresh chat, events, workspace files, credentials, and configuration. Your selected model and runtime carry over.</p>
       <div class="dialog-actions">
         <button class="small-btn" onclick={close}>Cancel</button><button
           class="raised"
           onclick={() => {
-            session.provider.dispose();
-            session = new Session();
+            session = new Session(session);
             dialog.close();
           }}>Start session</button
         >

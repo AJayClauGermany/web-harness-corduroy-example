@@ -6,7 +6,7 @@ The first **Load model** or model chat turn downloads Transformers.js, its ONNX 
 
 ## Load a model from your computer
 
-In **Local model**, choose a folder or drop it onto the panel. If the model files are together in one directory you can also use **Choose files** and select them all. Select **Load model** or send a chat message to start inference. Expand the panel to inspect the architecture, context window, weight size and available weight variants. **Use default** switches back to LFM2.5-350M. A reload or new session clears the selection.
+In **Local model**, choose a folder or drop it onto the panel. If the model files are together in one directory you can also use **Choose files** and select them all. Select **Load model** or send a chat message to start inference. Expand the panel to inspect the architecture, context window, weight size and available weight variants. **Use default** switches back to LFM2.5-350M. **New session** keeps the model, weight variant, runtime, and any loaded weights in the current tab. Reloading or closing the tab releases them.
 
 Use a **Transformers.js-compatible ONNX chat model**. The browser needs the model configuration, tokenizer, chat template (embedded or separate), ONNX graph and any external weight data. GGUF and safetensors need a different runtime. The selected files stay on your device. First use still needs internet access for Transformers.js and ONNX Runtime.
 
@@ -30,7 +30,7 @@ The WebAssembly bridge applies the value with `Harness::with_max_turns` and pass
 
 **Configuration → Plan before acting** gives the selected model one extra local pass at the start of a model turn. It drafts up to three steps before the harness enables tool execution. The worker uses a separate budget of up to 96 tokens for this pass. Chat shows the resulting action or answer, and the log records when planning starts and finishes. The option defaults to off. Liquid AI publishes a separate checkpoint for native reasoning. [350M chat template](https://huggingface.co/onnx-community/LFM2.5-350M-ONNX/blob/main/chat_template.jinja) · [Liquid AI Thinking model](https://docs.liquid.ai/lfm/models/lfm25-1.2b-thinking)
 
-Type `!ls` in chat to list the example files immediately, even before loading the model. Try `!echo hello > hello.txt` followed by `!cat hello.txt`. Direct commands use the same in-memory Bash tool the model calls. Output and errors appear under **Workspace shell** and in **Session log**. These manual checks stay out of model history.
+Type `!ls -la` in chat to list the example files before loading the model. The first shell command loads Just Bash 3.6.2 from esm.sh and needs an internet connection. Try `!echo hello > hello.txt` followed by `!cat hello.txt`. Direct commands use the same in-memory Bash tool the model calls. Output and errors appear under **Workspace shell** and in **Session log**. These manual checks stay out of model history.
 
 1. Send `Create greeting.txt containing Hello from Corduroy. Use the write tool.`
 2. Select `greeting.txt` in **File system** to inspect the result. Try `Use bash to count the words in greeting.txt.`
@@ -39,7 +39,7 @@ Type `!ls` in chat to list the example files immediately, even before loading th
 
 Expand **Corduroy harness** after a tool call to compare prompt and output token counts across passes in the latest turn. Select **Harness request** on a pass to inspect the messages and tool definitions Corduroy supplied. To keep a trace across a session reset, expand **Session log** and select **Download log (.json)**. The export includes events hidden by the stream filter.
 
-The browser exposes four tools to Corduroy's standard loop. `read` reads a workspace text file, `write` creates or replaces one, and `edit` replaces a unique literal match. The `bash` tool implements a small shell for the flat example filesystem with `pwd`, `ls`, `cat`, `echo`, and `wc -l/-w/-c`, quoting, pipelines, and a final `<`, `>`, or `>>` redirection. For example, `cat greeting.txt | wc -w` reads the same file the viewer displays. Tools can access only the tab's in-memory workspace.
+The browser exposes four tools to Corduroy's standard loop. `read` reads a workspace text file, `write` creates or replaces one, and `edit` replaces a unique literal match. The `bash` tool runs the Just Bash browser interpreter with a session-local virtual filesystem. Commands start in `/workspace`. Try `!find . -name '*.md'` or `!mkdir -p reports && grep -in corduroy *.md > reports/matches.txt`. Shell changes appear in the file viewer, including nested files. The model and session log receive the command’s exit code, stdout and stderr. Shell execution uses Just Bash’s built-in hardened limits. Network commands are disabled. [Just Bash](https://github.com/vercel-labs/just-bash)
 
 ## Development
 
@@ -50,7 +50,7 @@ Use Node.js 24 and pnpm 10.16.0. Run `pnpm install` followed by `pnpm dev` for d
 - `harness-wasm/src/lib.rs` embeds the upstream Rust harness, registers the browser tools and provider, and forwards native tool events. Each chat turn gets a fresh WASM instance, the recent chat history, and its configured model-turn budget.
 - `src/lib/harness.js` passes model requests and tool results across the WASM boundary. `src/lib/workspace-tools.js` implements the workspace operations.
 - `src/lib/model-worker.js` uses Transformers.js 4.0.0 for the default and 4.3.2 for local ONNX imports in a dedicated worker. `src/lib/model-protocol.js` decodes tool calls as data.
-- `pnpm test` exercises the compiled WASM with a scripted provider, including tool dispatch, follow-up requests, cancellation and turn limits. `pnpm check` runs the repository's format, lint and Svelte checks.
+- `pnpm test` exercises the compiled WASM with a scripted provider, including tool dispatch, follow-up requests, cancellation and turn limits. The Just Bash integration test uses a locally installed `just-bash/browser` or a browser module supplied via `JUST_BASH_MODULE`. `pnpm check` runs the repository's format, lint and Svelte checks.
 
 ### Rebuild the harness
 

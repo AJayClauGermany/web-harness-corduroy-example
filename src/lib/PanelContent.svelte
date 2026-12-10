@@ -48,10 +48,11 @@
 </script>
 
 {#if panel === "viewer"}
+  {#if session.file}
   <div class="file-tab">
     <Icon name="file" size={15} /><strong>{session.fileName}</strong><button
       class="icon-btn end"
-      aria-label="Edit selected file"
+      aria-label="Edit selected file" disabled={session.active}
       onclick={() => open("edit")}><Icon name="edit" size={14} /></button
     >
   </div>
@@ -69,6 +70,9 @@
         ? "JSON"
         : "Plain text"}<span class="end">{session.file.text.split("\n").length} lines</span>
   </div>
+  {:else}
+    <p class="panel-foot">No files in /workspace.</p>
+  {/if}
 {:else if panel === "chat"}
   <div class="chat-history" bind:this={history}>
     {#if !session.messages.length}
@@ -139,7 +143,7 @@
       ><Icon name={treeOpen ? "down" : "right"} size={13} /><Icon name="folder" size={16} /><b
         >/workspace</b
       ></button
-    ><button class="icon-btn end" aria-label="Add file" onclick={() => open("add")}
+    ><button class="icon-btn end" aria-label="Add file" disabled={session.active} onclick={() => open("add")}
       ><Icon name="plus" size={16} /></button
     >
   </div>

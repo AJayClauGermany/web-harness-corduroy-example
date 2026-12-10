@@ -68,7 +68,7 @@
         <div class="signature"><strong>{tool.name}</strong><code>({tool.parameters.required.join(", ")})</code></div>
       {/each}
     </section>
-  {:else if panel === "viewer"}
+  {:else if panel === "viewer" && selected}
     {@render facts("Document statistics", [
       ["File", selected.name],
       ["Characters", number([...selected.text].length)],
@@ -98,7 +98,7 @@
       ["Completed replies", session.logRows.filter((row) => row.event.name === "response.complete").length],
     ])}
     {@render facts("Next model turn", [
-      ["Selected attachment", session.settings.attachFile ? session.fileName : "None"],
+      ["Selected attachment", session.settings.attachFile && selected ? selected.name : "None"],
       ["Output limit per pass", session.settings.maxTokens + " tokens"],
       ["Planning", session.settings.planBeforeActing ? "Enabled" : "Disabled"],
     ])}
@@ -133,7 +133,7 @@
   {:else if panel === "model"}
     {@const local = session.localModel}
     {@render facts("Model files", [
-      ["Source", local ? "This device · current session" : "Default · Hugging Face"],
+      ["Source", local ? "This device · current tab" : "Default · Hugging Face"],
       ["Model", session.modelName],
       ["Weights", session.variant ? session.variant.name + " · " + weightSize(session.variant.bytes) : "q4 · 294 MB"],
       ...(local ? [["Architecture", local.architecture]] : []),
