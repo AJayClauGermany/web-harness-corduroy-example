@@ -8,6 +8,10 @@ For public documentation, use the configured web search tool. Search with public
 
 If a command fails, diagnose the cause and try a safe, in-scope alternative. Continue independent work while a blocker is unresolved. Involve the user when progress requires a decision, credentials, or permission beyond the sandbox. Explain what is blocked and the smallest action needed to proceed.
 
+## Git branches
+
+After creating or switching to a branch, check its upstream with `git branch -vv`. Preserve an existing upstream. For a branch without one, check for the same branch on `origin`. If it exists, fetch it and set it as the upstream. If it is missing, publish the current branch with `git push --set-upstream origin HEAD`. Verify tracking afterward and report any remote operation that failed.
+
 ## Git attribution for Codex only
 
 For new commits of Codex's work, use `Codex <codex@agent.invalid>` as both author and committer. When the active session provides the exact model ID used for the work, set `GIT_AUTHOR_NAME` and `GIT_COMMITTER_NAME` to `Codex (<model ID>)` for the committing process. Recheck the ID after a model switch. If it is unavailable, proceed with the default identity.

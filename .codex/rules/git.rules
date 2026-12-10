@@ -1,0 +1,6 @@
+prefix_rule(
+    pattern = ["git", "push"],
+    decision = "prompt",
+    justification = "Pushing changes to a remote requires explicit approval.",
+    match = ["git push", "git push --set-upstream origin HEAD"],
+)

@@ -21,7 +21,7 @@ url = "https://mcp.svelte.dev/mcp"
 enabled_tools = ["list-sections", "get-documentation"]
 
 [shell_environment_policy.set]
-# Git can inspect the checkout with .git read-only and personal config inaccessible.
+# Keep sandboxed Git independent of personal Git configuration.
 GIT_CONFIG_GLOBAL = "/dev/null"
 # Codex adds the active model ID to these names when available.
 GIT_AUTHOR_NAME = "Codex"
@@ -45,6 +45,15 @@ npm_config_script_shell = "/bin/sh"
 [permissions.repo-local.filesystem.":workspace_roots"]
 "." = "write"
 ".git" = "read"
+# Stage and commit on local branches within the sandbox.
+".git/index" = "write"
+".git/index.lock" = "write"
+".git/objects" = "write"
+".git/COMMIT_EDITMSG" = "write"
+".git/HEAD.lock" = "write"
+".git/refs/heads" = "write"
+".git/logs/HEAD" = "write"
+".git/logs/refs/heads" = "write"
 ".codex" = "read"
 ".agents" = "read"
 ".aws" = "read"
