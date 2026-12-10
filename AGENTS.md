@@ -6,7 +6,7 @@ Use the build and test commands provided by the repository when available. When 
 
 For public documentation, use the configured web search tool. Search with public API names, package versions, or generic error messages. Keep private project content out of search queries.
 
-If a command fails, diagnose the cause and try a safe, in-scope alternative. Continue independent work while a blocker is unresolved. Involve the user when progress requires a decision, credentials, or permission beyond the sandbox. Explain what is blocked and the smallest action needed to proceed.
+If a command fails, diagnose the cause and try a safe, in-scope alternative. If a step stays blocked, work through a simpler case that advances the same task within current permissions, or complete another independent part. Verify what you can. When further progress requires a decision, credentials, or additional permission, tell the user what you completed, what remains blocked, and the smallest action needed to continue.
 
 ## Git branches
 

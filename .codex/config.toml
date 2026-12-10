@@ -1,6 +1,6 @@
 default_permissions = "repo-local"
 approval_policy = "on-request"
-approvals_reviewer = "user"
+approvals_reviewer = "auto_review"
 web_search = "live"
 
 [tools.web_search]
