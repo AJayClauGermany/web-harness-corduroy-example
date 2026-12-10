@@ -53,6 +53,7 @@ npm_config_script_shell = "/bin/sh"
 # Git clears AUTO_MERGE as part of commit cleanup.
 ".git/AUTO_MERGE" = "write"
 ".git/AUTO_MERGE.lock" = "write"
+".git/packed-refs.lock" = "write"
 ".git/HEAD.lock" = "write"
 ".git/refs/heads" = "write"
 ".git/logs/HEAD" = "write"
