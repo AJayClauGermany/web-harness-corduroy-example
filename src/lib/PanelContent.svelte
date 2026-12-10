@@ -86,7 +86,7 @@
       placeholder="Message the harness…"
       disabled={session.active}
     />
-    {#if session.active && session.stage >= 2 && session.modelState === "Ready"}
+    {#if session.active}
       <button
         type="button"
         class="send"
@@ -179,7 +179,7 @@
         <p>{session.token ? "•••• •••• ••••" : "No token issued"}</p>
       </div>
     </div>
-    <p class="help-text">Issue a temporary credential for the simulated local endpoint.</p>
+    <p class="help-text">Issue a temporary credential for the browser harness.</p>
     <button class="small-btn" disabled={session.active} onclick={() => session.toggleToken()}
       ><Icon name={session.token ? "close" : "plus"} size={13} />{session.token
         ? "Revoke token"
@@ -236,7 +236,7 @@
       <div class="model-tile"><Icon name="cpu" size={24} /></div>
       <div>
         <b>{modelName}</b>
-        <p>Instruct · 4-bit quantized</p>
+        <p>4-bit · 294 MB weights</p>
       </div>
     </div>
     <label class="runtime-select"
@@ -244,8 +244,8 @@
         value={session.runtime}
         disabled={session.active}
         onchange={(e) => session.changeRuntime(e.currentTarget.value)}
-        ><option value="browser">Browser · WebGPU</option><option value="ollama"
-          >Local · Ollama</option
+        ><option value="auto">Auto · WebGPU / CPU</option><option value="wasm"
+          >CPU · WebAssembly</option
         ></select
       ></label
     >
@@ -265,7 +265,7 @@
   </div>
   <div class="panel-foot">
     <i class={"dot " + (session.modelState === "Ready" ? "green" : "")}
-    ></i>{session.modelState}<span class="end">Local inference</span>
+    ></i>{session.modelState}{session.device ? (session.device === "webgpu" ? " · WebGPU" : " · CPU") : ""}<span class="end">Local inference</span>
   </div>
 {:else}
   <div class="reserved">

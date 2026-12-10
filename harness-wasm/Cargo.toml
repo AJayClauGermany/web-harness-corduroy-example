@@ -1,0 +1,20 @@
+[package]
+name = "corduroy-browser"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+corduroy-harness = { path = "../../corduroy-harness", default-features = false }
+corduroy-core = { path = "../../corduroy-harness/crates/corduroy-core", features = ["std"] }
+async-trait = "0.1"
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"

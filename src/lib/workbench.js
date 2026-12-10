@@ -26,11 +26,11 @@ export function initialFiles() {
     },
   ];
 }
-export const defaults = { temperature: 0.5, maxTokens: 128, attachFile: true, requireToken: false };
+export const defaults = { temperature: 0.1, maxTokens: 128, attachFile: true, requireToken: false };
 
 export function makeRequest(messages, file, settings) {
   let prompt =
-    "You are the local assistant in the Corduroy workbench. Give short, helpful answers.";
+    "You are the local assistant in the Corduroy workbench. Use the available tools for actions in /workspace. Give short answers after checking the tool result.";
   if (settings.attachFile && file) {
     prompt += "\nSelected workspace file: " + file.name + "\n" + file.text.slice(0, 1600);
   }

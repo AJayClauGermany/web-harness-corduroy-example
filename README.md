@@ -1,37 +1,35 @@
 # Corduroy workbench
 
-An interactive Svelte workbench for following one agent turn from a chat message to a streamed response. The center cell contains a browser implementation of a small part of the [Corduroy harness](https://github.com/AJayClauGermany/corduroy-harness) loop. It assembles context, checks an optional credential, dispatches a provider request, and records events. SmolLM2-360M-Instruct generates the replies.
+Open the built `dist/index.html` directly in a modern browser, or put it on an HTTPS static host. The HTML includes the interface, the model worker, and the compiled Corduroy harness. Prompts, tool calls, credentials, and the example files stay in the tab.
 
-## Run locally
+The first **Load model** or chat turn downloads Transformers.js, its ONNX runtime, and the 4-bit **LFM2.5-350M** model. Budget about 294 MB for the weights plus the tokenizer and runtime. The browser can reuse cached assets on later visits. First use needs internet access, and cache retention depends on the browser. **Auto** tries WebGPU, then WebAssembly on the CPU if GPU initialization or generation fails. Select **CPU** to use it directly. [Quantized model and usage](https://huggingface.co/onnx-community/LFM2.5-350M-ONNX)
 
-Use Node.js 24 and pnpm 10.16.0. From the repository root, run:
+## Trace a tool call
+
+1. Send `Create greeting.txt containing Hello from Corduroy. Use the write tool.`
+2. Select `greeting.txt` in **File system** to inspect the result. Try `Use bash to count the words in greeting.txt.`
+3. Open **Session log**. Inspect `request.send` to see the tool definitions and messages. Corduroy's `tool/start` and `tool/result` events trace execution. The next model request includes the result.
+4. Try **Require session token** in **Configuration** to inspect the workbench's local credential check. **Stop** cancels a download or generation. **New session** resets the workspace.
+
+The browser exposes four tools to Corduroy's standard loop. `read` reads a workspace text file, `write` creates or replaces one, and `edit` replaces a unique literal match. The `bash` tool implements a small shell for the flat example filesystem with `pwd`, `ls`, `cat`, `echo`, and `wc -l/-w/-c`, quoting, pipelines, and a final `<`, `>`, or `>>` redirection. For example, `cat greeting.txt | wc -w` reads the same file the viewer displays. Tools can access only the tab's in-memory workspace.
+
+## Development
+
+Use Node.js 24 and pnpm 10.16.0. Run `pnpm install` followed by `pnpm dev` for development. `pnpm build` produces the standalone HTML. End users need only that file and a browser.
+
+- `src/lib/session.svelte.js` connects the panels, session settings, event log, and cancellation.
+- `harness-wasm/src/lib.rs` embeds the upstream Rust harness, registers the browser tools and provider, and forwards native tool events. Each chat turn gets a fresh WASM instance, the recent chat history, and up to six model requests.
+- `src/lib/harness.js` passes model requests and tool results across the WASM boundary. `src/lib/workspace-tools.js` implements the workspace operations.
+- `src/lib/model-worker.js` runs pinned Transformers.js 4.0.0 and LFM2.5-350M inference in a dedicated worker. `src/lib/model-protocol.js` decodes tool calls as data.
+- `pnpm test` exercises the compiled WASM with a scripted provider, including tool dispatch, follow-up requests, cancellation and turn limits. `pnpm check` runs the repository's format, lint and Svelte checks.
+
+### Rebuild the harness
+
+The compiled module is included in `src/lib/wasm/corduroy.wasm`. Rebuilding it requires a sibling checkout named `corduroy-harness` at revision `c716f83786dc124db4046149337daa6e804aa60b` and Rust with the `wasm32-unknown-unknown` target. The shipped module was built with Rust 1.100.0. [Corduroy source at the build revision](https://github.com/AJayClauGermany/corduroy-harness/tree/c716f83786dc124db4046149337daa6e804aa60b)
 
 ```sh
-pnpm install
-pnpm dev
+cargo build --manifest-path harness-wasm/Cargo.toml --locked --target wasm32-unknown-unknown --release
+cp harness-wasm/target/wasm32-unknown-unknown/release/corduroy_browser.wasm src/lib/wasm/corduroy.wasm
+pnpm test
+pnpm build
 ```
-
-Open the local URL printed by Vite+. To build and serve the production bundle, use `pnpm build` followed by `pnpm preview`. A prebuilt `dist/` can also be served with `python3 -m http.server 5173 --bind 127.0.0.1 --directory dist`.
-
-## Try a turn
-
-1. Choose `notes.md` in **File system**. Its contents appear in **File viewer**.
-2. Choose **Summarize this file** in **Chat interface**, then send the message. The default WebGPU runtime downloads the pinned WebLLM module and quantized model assets on first use. Open the workbench on loopback or HTTPS in a WebGPU-capable browser.
-3. Select `request.send` in **Session log** to inspect the assembled messages and generation settings. Step forward through `stream.delta` events to see which text appeared in chat.
-4. Enable **Require session token** in **Configuration**. Send a message, inspect the credential check, then issue a temporary token in **Credentials** and retry.
-
-The displayed `POST http://localhost/v1/chat/completions` represents an in-process transport. With the browser runtime, inference takes place on the device. The file system, configuration, chat, credentials and events live in memory for the current session. Reloading the tab or starting a new session resets them.
-
-### Use an installed local model
-
-On a machine running Ollama with `smollm2:360m` already installed, choose **Local · Ollama** in **Local model**. The same workbench streams real responses from `127.0.0.1:11434`. Opening the workbench with `?runtime=ollama` selects that runtime immediately. Both runtimes use the same fixed model family.
-
-## Project layout
-
-- `src/App.svelte` lays out the nine panels and hosts the event inspector, file editor, and field guide.
-- `src/lib/session.svelte.js` coordinates a turn and owns the session state and event log.
-- `src/lib/workbench.js` defines the panel order, initial workspace, and request construction.
-- `src/lib/provider.js` loads the browser model and adapts each runtime’s output into streamed text.
-- `src/lib/ui/Card.svelte` adapts the [Neobrutalism Svelte card](https://neobrutalism-svelte.flenze.com/docs/components/card) to the labelled grid panels. Its upstream license is alongside the component.
-
-Run `pnpm test` for the request and stream tests, `pnpm check` for formatting, lint, and Svelte diagnostics, and `pnpm fix` to apply formatting and eligible lint fixes. Vite+ supplies oxfmt and oxlint.

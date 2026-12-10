@@ -1,4 +1,5 @@
 <script>
+  import { writeFile } from "./lib/workspace-tools.js";
   import { tick } from "svelte";
   import Icon from "./lib/Icon.svelte";
   import Card from "./lib/ui/Card.svelte";
@@ -46,8 +47,12 @@
       formError = "A file with that name already exists.";
       return;
     }
-    if (mode === "edit") session.file.text = fileText;
-    else session.files.push({ name, text: fileText });
+    try {
+      writeFile(session.files, name, fileText);
+    } catch (error) {
+      formError = error.message;
+      return;
+    }
     session.fileName = name;
     session.record(
       "files",
@@ -63,7 +68,7 @@
     ],
     [
       "Send a message",
-      "The first browser turn downloads SmolLM2. Once loaded, it generates on your GPU. To use an installed copy with Ollama, select the local runtime in the model panel.",
+      "The first turn downloads LFM2.5-350M. It runs on WebGPU when available and can also use your CPU. Try asking it to write a file and count the lines with bash.",
     ],
     [
       "Follow the turn",
@@ -134,7 +139,7 @@
   {/key}
   <footer>
     <span><i class="dot green"></i>Session <code>{session.sessionId}</code></span><span
-      ><Icon name="network" size={13} />Simulated localhost transport</span
+      ><Icon name="network" size={13} />In-browser · WebAssembly</span
     >
   </footer>
 </main>
@@ -189,7 +194,7 @@
   {:else if mode === "guide"}
     <div class="dialog-pad guide">
       <p>
-        This browser workbench models a Corduroy turn using a workspace, an event log, and a local
+        This browser workbench runs a Corduroy turn using a workspace, an event log, and a local
         model provider.
       </p>
       <ol>
@@ -209,6 +214,7 @@
         <button class="small-btn" onclick={close}>Cancel</button><button
           class="raised"
           onclick={() => {
+            session.provider.dispose();
             session = new Session();
             dialog.close();
           }}>Start session</button

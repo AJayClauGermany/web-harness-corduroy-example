@@ -1,5 +1,24 @@
 import { initialFiles, defaults, makeRequest } from "./workbench.js";
-import { modelName, loadModel, streamModel } from "./provider.js";
+import { modelName, BrowserProvider } from "./provider.js";
+import { visiblePrefix } from "./model-protocol.js";
+import { executeTool } from "./workspace-tools.js";
+import { runHarness } from "./harness.js";
+import wasmUrl from "./wasm/corduroy.wasm?url&inline";
+
+let compiled;
+async function harnessModule() {
+  compiled ??= fetch(wasmUrl)
+    .then((response) => {
+      if (!response.ok) throw new Error("Could not load the Corduroy WASM module.");
+      return response.arrayBuffer();
+    })
+    .then((bytes) => WebAssembly.compile(bytes))
+    .catch((error) => {
+      compiled = undefined;
+      throw error;
+    });
+  return compiled;
+}
 
 export class Session {
   files = $state(initialFiles());
@@ -10,7 +29,9 @@ export class Session {
   draft = $state("");
   events = $state([]);
   token = $state("");
-  runtime = $state("browser");
+  runtime = $state("auto");
+  device = $state("");
+  provider = new BrowserProvider();
   modelState = $state("Unloaded");
   loadText = $state("");
   progress = $state(0);
@@ -23,9 +44,6 @@ export class Session {
   start = performance.now();
   controller;
   constructor() {
-    if (new URLSearchParams(globalThis.location?.search).get("runtime") === "ollama") {
-      this.runtime = "ollama";
-    }
     this.record("harness", "session.open", "Opened a new in-memory session.");
     this.record("files", "fs.mount", "Mounted /workspace with three example files.");
     this.record("config", "config.load", "Applied the initial generation and context settings.");
@@ -50,14 +68,16 @@ export class Session {
     this.record("config", "config.update", key + " = " + value);
   }
   changeRuntime(value) {
+    this.provider.dispose();
     this.runtime = value;
+    this.device = "";
     this.modelState = "Unloaded";
     this.error = "";
     this.loadText = "";
     this.record(
       "model",
       "runtime.select",
-      value === "browser" ? "Selected browser WebGPU." : "Selected Ollama on loopback.",
+      value === "auto" ? "Prefer WebGPU when available." : "Use the browser CPU.",
     );
   }
   toggleToken() {
@@ -65,27 +85,22 @@ export class Session {
     this.record(
       "vault",
       this.token ? "credential.issue" : "credential.revoke",
-      "Updated the session-only token for the simulated endpoint.",
+      "Updated the session-only token for the browser harness.",
     );
   }
-  async prepare(signal) {
+  async prepare(signal, preference = this.runtime) {
     if (this.modelState === "Ready") return;
     this.modelState = "Loading";
     this.progress = 0;
-    this.loadText =
-      "Connecting to " + (this.runtime === "browser" ? "the browser runtime…" : "local Ollama…");
-    this.record("model", "model.load", "Loading " + modelName + " using " + this.runtime + ".");
+    this.loadText = "Loading browser runtime…";
+    this.record("model", "model.load", "Loading " + modelName + " on this device.");
     try {
-      await loadModel(
-        this.runtime,
-        (label, progress) => {
-          this.loadText = label;
-          this.progress = Math.max(0, Math.min(1, progress || 0));
-        },
-        signal,
-      );
+      this.device = await this.provider.request({ type: "load", preference }, signal, (event) => {
+        this.loadText = event.label;
+        this.progress = Math.max(0, Math.min(1, event.progress || 0));
+      });
       this.modelState = "Ready";
-      this.record("model", "model.ready", modelName + " is available for generation.");
+      this.record("model", "model.ready", modelName + " is ready on " + this.device + ".");
     } catch (error) {
       this.modelState = "Unloaded";
       throw error;
@@ -135,22 +150,50 @@ export class Session {
       }
       this.stage = 2;
       await this.prepare(signal);
-      this.record(
-        "harness",
-        "request.send",
-        "POST http://localhost/v1/chat/completions (simulated)",
-        { stage: 2, payload: JSON.stringify(request, null, 2) },
-      );
       this.messages.push({ role: "assistant", content: "" });
       reply = this.messages[this.messages.length - 1];
-      for await (const delta of streamModel(this.runtime, request, signal)) {
-        signal.throwIfAborted();
-        this.stage = 3;
-        this.chunks++;
-        reply.content += delta;
-        this.record("model", "stream.delta", delta, { stage: 3 });
-      }
-      if (!reply.content) throw new Error("The model returned an empty response.");
+      reply.content = await runHarness(await harnessModule(), request, {
+        signal,
+        execute: (call) => executeTool(this.files, call),
+        onEvent: ({ topic, payload }) => {
+          this.record("harness", topic, "Corduroy workspace tool event.", {
+            stage: 2,
+            payload,
+          });
+        },
+        generate: async (modelRequest) => {
+          this.stage = 2;
+          this.record("harness", "request.send", "Corduroy called the browser model.", {
+            stage: 2,
+            payload: JSON.stringify(modelRequest, null, 2),
+          });
+          reply.content = "";
+          let raw = "";
+          const generate = () =>
+            this.provider.request({ type: "generate", request: modelRequest }, signal, (event) => {
+              raw += event.text;
+              this.stage = 3;
+              this.chunks++;
+              reply.content = visiblePrefix(raw);
+              this.record("model", "stream.delta", event.text, { stage: 3 });
+            });
+          try {
+            return await generate();
+          } catch (error) {
+            if (signal.aborted || this.runtime !== "auto" || this.device !== "webgpu") throw error;
+            this.record("model", "runtime.fallback", "WebGPU generation failed. Retrying on CPU.", {
+              stage: 2,
+              payload: error.message,
+            });
+            this.modelState = "Unloaded";
+            this.device = "";
+            raw = "";
+            reply.content = "";
+            await this.prepare(signal, "wasm");
+            return generate();
+          }
+        },
+      });
       this.record("chat", "response.complete", "Delivered " + this.chunks + " chunks to chat.", {
         stage: 3,
       });
@@ -165,9 +208,12 @@ export class Session {
         : cause?.message || "The local runtime could not complete the request.";
       if (/fetch|network|module script|load failed/i.test(this.error)) {
         this.error =
-          this.runtime === "browser"
-            ? "Browser model assets could not load. Check your connection for the first download, or select local Ollama."
-            : "Cannot reach local Ollama. Start Ollama and install smollm2:360m.";
+          "Browser model assets could not load. Check the connection for the first download and retry. " +
+          this.error;
+      }
+      if (!this.provider.worker) {
+        this.modelState = "Unloaded";
+        this.device = "";
       }
       this.record("harness", signal.aborted ? "turn.stop" : "runtime.error", this.error, {
         stage: this.stage,

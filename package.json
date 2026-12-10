@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vp dev",
-    "build": "vp build",
+    "build": "vp build && node scripts/standalone.mjs",
     "preview": "vp preview",
     "check": "vp fmt --check && vp lint && svelte-check",
     "fix": "vp fmt && vp lint --fix",
