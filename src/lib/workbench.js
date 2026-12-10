@@ -12,6 +12,21 @@ export const panels = [
   { id: "extra", name: "Expansion slot", icon: "box", color: "neutral" },
 ];
 
+export function panelNeighbors(panel, columns) {
+  const index = panels.indexOf(panel);
+  const column = index % columns;
+  const neighbors = {
+    left: column > 0 && panels[index - 1],
+    up: panels[index - columns],
+    down: panels[index + columns],
+    right: column + 1 < columns && panels[index + 1],
+  };
+  return Object.entries(neighbors).map(([direction, target]) => ({
+    direction,
+    target: target && target.id !== "extra" ? target : null,
+  }));
+}
+
 export function initialFiles() {
   return [
     {

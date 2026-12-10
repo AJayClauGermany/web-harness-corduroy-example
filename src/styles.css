@@ -253,8 +253,9 @@ button:disabled:not(.send) {
   font-size: 11px;
 }
 .board {
+  --board-columns: 3;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--board-columns), minmax(0, 1fr));
   gap: 16px;
 }
 .panel {
@@ -892,6 +893,21 @@ dialog.panel-dialog[open] {
 .panel-dialog .dialog-bar {
   flex: none;
 }
+.panel-navigation {
+  display: flex;
+  margin-left: auto;
+  gap: 2px;
+}
+.panel-navigation button {
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  font-size: 17px;
+}
+.panel-navigation button:disabled {
+  opacity: 0.35;
+}
 .expanded {
   flex: 1;
   min-height: 0;
@@ -1143,7 +1159,7 @@ dialog.panel-dialog[open] {
     padding: 8px 10px;
   }
   .board {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    --board-columns: 2;
   }
 }
 @media (max-width: 540px) {
@@ -1152,7 +1168,7 @@ dialog.panel-dialog[open] {
     padding-inline: 14px;
   }
   .board {
-    grid-template-columns: minmax(0, 1fr);
+    --board-columns: 1;
   }
   .panel {
     height: 215px;

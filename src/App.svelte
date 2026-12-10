@@ -6,10 +6,13 @@
   import HarnessTrace from "./lib/HarnessTrace.svelte";
   import PanelDetails from "./lib/PanelDetails.svelte";
   import PanelContent from "./lib/PanelContent.svelte";
-  import { panels, elapsed, stages } from "./lib/workbench.js";
+  import { panels, panelNeighbors, elapsed, stages } from "./lib/workbench.js";
   import { Session } from "./lib/session.svelte.js";
   let session = $state(new Session());
   let dialog = $state();
+  let board = $state();
+  let dialogTitle;
+  let columns = $state(3);
   let mode = $state("");
   let eventId = $state(1);
   let selectedEvent = $derived(session.events[eventId - 1]);
@@ -20,6 +23,16 @@
   let formError = $state("");
   let returnPanel = $state("");
   let expanded = $derived(panels.find((panel) => panel.id === mode));
+  let neighbors = $derived(expanded ? panelNeighbors(expanded, columns) : []);
+  const arrows = { left: "←", up: "↑", down: "↓", right: "→" };
+  function readBoardColumns() {
+    if (board) columns = Number(getComputedStyle(board).getPropertyValue("--board-columns")) || 3;
+  }
+  async function moveToPanel(panel) {
+    mode = panel.id;
+    await tick();
+    dialogTitle.focus();
+  }
   async function open(next) {
     if (panels.some((p) => p.id === mode)) returnPanel = mode;
     formError = "";
@@ -29,7 +42,10 @@
     }
     mode = next;
     await tick();
-    if (!dialog.open) dialog.showModal();
+    if (!dialog.open) {
+      readBoardColumns();
+      dialog.showModal();
+    }
   }
   function close() {
     if (returnPanel && returnPanel !== mode) {
@@ -85,6 +101,8 @@
   ];
 </script>
 
+<svelte:window onresize={readBoardColumns} />
+
 <header class="topbar">
   <div class="top-inner">
     <a class="brand" href="#workbench"
@@ -119,7 +137,7 @@
     >
   </div>
   {#key session}
-    <div class="board">
+    <div class="board" bind:this={board}>
       {#each panels as panel, i (panel.id)}
         <Card
           id={"panel-" + panel.id}
@@ -157,7 +175,7 @@
   }}
 >
   <div class="dialog-bar">
-    <b id="dialog-title"
+    <b id="dialog-title" tabindex="-1" bind:this={dialogTitle}
       >{expanded?.name ??
         {
           event: "Event inspector",
@@ -165,19 +183,34 @@
           new: "Start a new session",
           add: "Add a file",
           edit: "Edit file",
-        }[mode]}</b
-    ><button class="icon-btn" aria-label="Close dialog" onclick={close}
+        }[mode]}</b>
+    {#if expanded}
+      <div class="panel-navigation" role="group" aria-label="Adjacent panels">
+        {#each neighbors as { direction, target } (direction)}
+          {@const label = target ? `Move ${direction} to ${target.name}` : `No panel ${direction}`}
+          <button
+            class="icon-btn"
+            disabled={!target}
+            title={label}
+            aria-label={label}
+            onclick={() => moveToPanel(target)}>{arrows[direction]}</button>
+        {/each}
+      </div>
+    {/if}
+    <button class="icon-btn" aria-label="Close dialog" onclick={close}
       ><Icon name="close" size={18} /></button
     >
   </div>
   {#if expanded}
-    <div class="expanded">
-      <div class={"expanded-main panel-" + expanded.id}>
-        <PanelContent panel={expanded.id} {session} {open} {inspect} />
-        {#if expanded.id === "harness"}<HarnessTrace {session} {inspect} />{/if}
+    {#key expanded.id}
+      <div class="expanded">
+        <div class={"expanded-main panel-" + expanded.id}>
+          <PanelContent panel={expanded.id} {session} {open} {inspect} />
+          {#if expanded.id === "harness"}<HarnessTrace {session} {inspect} />{/if}
+        </div>
+        <PanelDetails panel={expanded.id} {session} {inspect} />
       </div>
-      <PanelDetails panel={expanded.id} {session} {inspect} />
-    </div>
+    {/key}
   {:else if mode === "event" && selectedEvent}
     <div class="dialog-pad">
       <div class="event-meta">
