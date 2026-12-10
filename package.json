@@ -1,0 +1,23 @@
+{
+  "name": "corduroy-workbench",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vp dev",
+    "build": "vp build",
+    "preview": "vp preview",
+    "check": "vp fmt --check && vp lint && svelte-check",
+    "fix": "vp fmt && vp lint --fix",
+    "test": "node --test tests/*.test.js"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.0.0",
+    "svelte": "^5.17.3",
+    "svelte-check": "^4.0.0",
+    "typescript": "^5.9.0",
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.2000",
+    "vite-plus": "1.10.0"
+  },
+  "packageManager": "pnpm@10.16.0"
+}

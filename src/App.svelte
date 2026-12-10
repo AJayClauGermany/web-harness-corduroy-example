@@ -1,0 +1,243 @@
+<script>
+  import { tick } from "svelte";
+  import Icon from "./lib/Icon.svelte";
+  import Card from "./lib/ui/Card.svelte";
+  import PanelContent from "./lib/PanelContent.svelte";
+  import { panels, elapsed, stages } from "./lib/workbench.js";
+  import { Session } from "./lib/session.svelte.js";
+  let session = $state(new Session());
+  let dialog = $state();
+  let mode = $state("");
+  let eventId = $state(1);
+  let selectedEvent = $derived(session.events[eventId - 1]);
+  let fileName = $state("");
+  let fileText = $state("");
+  let formError = $state("");
+  let returnPanel = $state("");
+  let expanded = $derived(panels.find((panel) => panel.id === mode));
+  async function open(next) {
+    if (panels.some((p) => p.id === mode)) returnPanel = mode;
+    formError = "";
+    if (next === "edit" || next === "add") {
+      fileName = next === "edit" ? session.file.name : "";
+      fileText = next === "edit" ? session.file.text : "";
+    }
+    mode = next;
+    await tick();
+    if (!dialog.open) dialog.showModal();
+  }
+  function close() {
+    if (returnPanel && returnPanel !== mode) {
+      mode = returnPanel;
+      returnPanel = "";
+    } else dialog.close();
+  }
+  function inspect(id) {
+    eventId = id;
+    open("event");
+  }
+  function saveFile() {
+    const name = fileName.trim();
+    if (!name || /[/\\]/.test(name) || name === "." || name === "..") {
+      formError = "Enter a filename without a directory path.";
+      return;
+    }
+    if (mode === "add" && session.files.some((file) => file.name === name)) {
+      formError = "A file with that name already exists.";
+      return;
+    }
+    if (mode === "edit") session.file.text = fileText;
+    else session.files.push({ name, text: fileText });
+    session.fileName = name;
+    session.record(
+      "files",
+      mode === "edit" ? "file.write" : "file.create",
+      "Saved /workspace/" + name,
+    );
+    close();
+  }
+  const guide = [
+    [
+      "Open a workspace file",
+      "Choose a file in File system. File viewer shows its contents and lets you edit them. The harness can attach the selected file to your next message.",
+    ],
+    [
+      "Send a message",
+      "The first browser turn downloads SmolLM2. Once loaded, it generates on your GPU. To use an installed copy with Ollama, select the local runtime in the model panel.",
+    ],
+    [
+      "Follow the turn",
+      "The center panel follows input, context assembly, the model call, and streaming output. Select any event in Session log to inspect it and step through adjacent events.",
+    ],
+    [
+      "Change one setting",
+      "Try the same prompt with a different temperature or turn off the file attachment. Enable the token requirement to see the local credential check before the provider call.",
+    ],
+  ];
+</script>
+
+<header class="topbar">
+  <div class="top-inner">
+    <a class="brand" href="#workbench"
+      ><span class="brand-icon"><Icon name="brand" size={26} stroke={2.1} /></span>Corduroy<span
+        class="brand-slash">/</span
+      ><span class="brand-lab">Lab</span></a
+    >
+    <nav aria-label="Workspace navigation">
+      <a class="nav-active" href="#workbench"><Icon name="grid" size={15} />Workbench</a><button
+        onclick={() => open("guide")}><Icon name="book" size={16} />Field guide</button
+      >
+    </nav>
+    <div class="local-badge"><i class="dot green"></i>Local session</div>
+  </div>
+</header>
+<main id="workbench">
+  <div class="hero">
+    <div>
+      <div class="breadcrumb">
+        <Icon name="terminal" size={14} />Workspace <span>/</span> Playground
+      </div>
+      <h1>Harness workbench</h1>
+      <p>Explore how a local agent works, one event at a time.</p>
+    </div>
+    <button class="raised" disabled={session.active} onclick={() => open("new")}
+      ><Icon name="plus" size={16} />New session</button
+    >
+  </div>
+  <div class="board-label">
+    <span><Icon name="grid" size={13} />System overview</span><span class="board-rule"></span><code
+      >3 × 3</code
+    >
+  </div>
+  {#key session}
+    <div class="board">
+      {#each panels as panel, i (panel.id)}
+        <Card
+          id={"panel-" + panel.id}
+          class={"panel-" + panel.id}
+          aria-labelledby={"title-" + panel.id}
+        >
+          <div class="panel-header">
+            <span class={"icon-tile " + panel.color}><Icon name={panel.icon} size={18} /></span>
+            <h2 id={"title-" + panel.id}>{panel.name}</h2>
+            <span class="panel-num">{String(i + 1).padStart(2, "0")}</span>
+            {#if panel.id !== "extra"}<button
+                class="expand icon-btn"
+                aria-label={"Expand " + panel.name}
+                onclick={() => open(panel.id)}><Icon name="expand" size={13} /></button
+              >{/if}
+          </div>
+          <PanelContent panel={panel.id} {session} {open} {inspect} />
+        </Card>
+      {/each}
+    </div>
+  {/key}
+  <footer>
+    <span><i class="dot green"></i>Session <code>{session.sessionId}</code></span><span
+      ><Icon name="network" size={13} />Simulated localhost transport</span
+    >
+  </footer>
+</main>
+<dialog
+  bind:this={dialog}
+  onclose={() => {
+    mode = "";
+    returnPanel = "";
+  }}
+>
+  <div class="dialog-bar">
+    <b
+      >{expanded?.name ??
+        {
+          event: "Event inspector",
+          guide: "Field guide",
+          new: "Start a new session",
+          add: "Add a file",
+          edit: "Edit file",
+        }[mode]}</b
+    ><button class="icon-btn" aria-label="Close dialog" onclick={close}
+      ><Icon name="close" size={18} /></button
+    >
+  </div>
+  {#if expanded}
+    <div class={"expanded panel-" + expanded.id}>
+      <PanelContent panel={expanded.id} {session} {open} {inspect} />
+    </div>
+  {:else if mode === "event" && selectedEvent}
+    <div class="dialog-pad">
+      <div class="event-meta">
+        <span class={"pill " + panels.find((p) => p.id === selectedEvent.source)?.color}
+          >{panels.find((p) => p.id === selectedEvent.source)?.name}</span
+        ><code>+{elapsed(selectedEvent.time)}</code>
+      </div>
+      <h3>{selectedEvent.name}</h3>
+      {#if selectedEvent.stage >= 0}<small class="trace-stage"
+          >Loop stage · {stages[selectedEvent.stage]}</small
+        >{/if}
+      <p class="event-detail">{selectedEvent.detail}</p>
+      {#if selectedEvent.payload}<pre>{selectedEvent.payload}</pre>{/if}
+      <div class="event-nav">
+        <button class="small-btn" disabled={eventId <= 1} onclick={() => eventId--}
+          >← Previous</button
+        ><code>{eventId} / {session.events.length}</code><button
+          class="small-btn"
+          disabled={eventId >= session.events.length}
+          onclick={() => eventId++}>Next →</button
+        >
+      </div>
+    </div>
+  {:else if mode === "guide"}
+    <div class="dialog-pad guide">
+      <p>
+        This browser workbench models a Corduroy turn using a workspace, an event log, and a local
+        model provider.
+      </p>
+      <ol>
+        {#each guide as [title, body]}<li>
+            <b>{title}</b>
+            <p>{body}</p>
+          </li>{/each}
+      </ol>
+      <a href="https://github.com/AJayClauGermany/corduroy-harness" target="_blank" rel="noreferrer"
+        >Corduroy harness reference ↗</a
+      >
+    </div>
+  {:else if mode === "new"}
+    <div class="dialog-pad">
+      <p>This clears chat, events, files, credentials, and settings for this tab.</p>
+      <div class="dialog-actions">
+        <button class="small-btn" onclick={close}>Cancel</button><button
+          class="raised"
+          onclick={() => {
+            session = new Session();
+            dialog.close();
+          }}>Start session</button
+        >
+      </div>
+    </div>
+  {:else if mode === "edit" || mode === "add"}
+    <form
+      class="dialog-pad file-form"
+      onsubmit={(e) => {
+        e.preventDefault();
+        saveFile();
+      }}
+    >
+      <label
+        >Filename<input
+          required
+          maxlength="80"
+          readonly={mode === "edit"}
+          bind:value={fileName}
+          placeholder="example.md"
+        /></label
+      ><label>Contents<textarea rows="9" bind:value={fileText}></textarea></label>
+      {#if formError}<p class="error" role="alert">{formError}</p>{/if}
+      <div class="dialog-actions">
+        <button class="small-btn" type="button" onclick={close}>Cancel</button><button
+          class="raised">Save file</button
+        >
+      </div>
+    </form>
+  {/if}
+</dialog>
