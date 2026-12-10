@@ -6,6 +6,8 @@ The first **Load model** or model chat turn downloads Transformers.js, its ONNX 
 
 ## Trace a tool call
 
+**Configuration → Plan before acting** gives the same 350M model one extra local pass at the start of a model turn. It drafts up to three steps before the harness enables tool execution. The worker uses a separate budget of up to 96 tokens for this pass. Chat shows the resulting action or answer, and the log records when planning starts and finishes. The option defaults to off. Liquid AI publishes a separate checkpoint for native reasoning. [350M chat template](https://huggingface.co/onnx-community/LFM2.5-350M-ONNX/blob/main/chat_template.jinja) · [Liquid AI Thinking model](https://docs.liquid.ai/lfm/models/lfm25-1.2b-thinking)
+
 Type `!ls` in chat to list the example files immediately, even before loading the model. Try `!echo hello > hello.txt` followed by `!cat hello.txt`. Direct commands use the same in-memory Bash tool the model calls. Output and errors appear under **Workspace shell** and in **Session log**. These manual checks stay out of model history.
 
 1. Send `Create greeting.txt containing Hello from Corduroy. Use the write tool.`

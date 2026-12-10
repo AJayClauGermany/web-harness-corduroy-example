@@ -1,3 +1,5 @@
+import { generateWithPlanning } from "./model-planning.js";
+
 const modelId = "onnx-community/LFM2.5-350M-ONNX";
 const revision = "5bb751bafef7d2aec15bd0db1a2f179d7a7f7397";
 const library =
@@ -50,18 +52,20 @@ async function load(preference) {
   return device;
 }
 
-async function generate({ messages, tools, temperature, max_tokens }) {
+async function generate({ messages, tools, temperature, max_tokens }, stream) {
   const inputs = tokenizer.apply_chat_template(messages, {
     tools,
     add_generation_prompt: true,
     tokenize: true,
     return_dict: true,
   });
-  const streamer = new runtime.TextStreamer(tokenizer, {
-    skip_prompt: true,
-    skip_special_tokens: false,
-    callback_function: (text) => self.postMessage({ type: "delta", text }),
-  });
+  const streamer = stream
+    ? new runtime.TextStreamer(tokenizer, {
+        skip_prompt: true,
+        skip_special_tokens: false,
+        callback_function: (text) => self.postMessage({ type: "delta", text }),
+      })
+    : undefined;
   const output = await model.generate({
     ...inputs,
     streamer,
@@ -76,7 +80,10 @@ async function generate({ messages, tools, temperature, max_tokens }) {
 
 self.onmessage = async ({ data }) => {
   try {
-    const value = data.type === "load" ? await load(data.preference) : await generate(data.request);
+    const value =
+      data.type === "load"
+        ? await load(data.preference)
+        : await generateWithPlanning(data.request, generate, (type) => self.postMessage({ type }));
     self.postMessage({ type: "done", value });
   } catch (cause) {
     self.postMessage({

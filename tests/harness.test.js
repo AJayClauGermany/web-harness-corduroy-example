@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { runHarness } from "../src/lib/harness.js";
+import { generateWithPlanning } from "../src/lib/model-planning.js";
 import { parseCompletion, visiblePrefix, callStart, callEnd } from "../src/lib/model-protocol.js";
 import { executeTool } from "../src/lib/workspace-tools.js";
 import { defaults, initialFiles, makeRequest } from "../src/lib/workbench.js";
@@ -11,6 +12,76 @@ const module = await WebAssembly.compile(
 );
 const request = makeRequest([{ role: "user", content: "Update the notes" }], null, defaults);
 const wrapped = (calls) => callStart + calls + callEnd;
+
+test("a private planning pass precedes a write and stays out of the tool-result conversation", async () => {
+  const files = initialFiles();
+  const user = { role: "user", content: "Create hello.txt containing hello." };
+  const planned = makeRequest([user], files[1], { ...defaults, planBeforeActing: true });
+  const draft = "Write hello to hello.txt.";
+  const passes = [];
+  const events = [];
+  const answer = await runHarness(module, planned, {
+    signal: new AbortController().signal,
+    execute: (call) => executeTool(files, call),
+    generate: (input) =>
+      generateWithPlanning(
+        input,
+        (pass, stream) => {
+          passes.push(stream);
+          if (!stream) {
+            assert.deepEqual(pass.tools, []);
+            assert.ok(pass.messages[0].content.includes(files[1].text));
+            assert.deepEqual(pass.messages.at(-1), user);
+            assert.equal(pass.max_tokens, 96);
+            return draft + "<|im_end|>";
+          }
+          if (pass.messages.at(-1).role === "tool") {
+            assert.ok(!JSON.stringify(pass.messages).includes(draft));
+            return "Created hello.txt.";
+          }
+          assert.ok(pass.messages.some((m) => m.role === "assistant" && m.content.includes(draft)));
+          assert.equal(pass.max_tokens, defaults.maxTokens);
+          assert.equal(pass.tools.length, 4);
+          return wrapped('[write(path="hello.txt", content="hello")]');
+        },
+        (type) => events.push(type),
+      ),
+  });
+  assert.deepEqual(passes, [false, true, true]);
+  assert.deepEqual(events, ["plan.start", "plan.complete"]);
+  assert.equal(files.at(-1).text, "hello");
+  assert.equal(answer, "Created hello.txt.");
+});
+
+test("planning is opt-in and a draft tool call cannot become an action", async () => {
+  assert.equal(request.planningPrompt, undefined);
+  const unsafeDraft = wrapped('[write(path="draft.txt", content="draft")]');
+  for (const enabled of [false, true]) {
+    const passes = [];
+    const input = makeRequest([{ role: "user", content: "Say hello" }], initialFiles()[0], {
+      ...defaults,
+      attachFile: false,
+      planBeforeActing: enabled,
+      maxTokens: 64,
+    });
+    const output = await generateWithPlanning(
+      input,
+      (pass, stream) => {
+        passes.push(stream);
+        if (!stream) {
+          assert.ok(!pass.messages[0].content.includes("Selected workspace file"));
+          assert.equal(pass.max_tokens, 64);
+          return unsafeDraft;
+        }
+        assert.deepEqual(pass.messages, input.messages);
+        return "Hello.";
+      },
+      () => {},
+    );
+    assert.equal(output, "Hello.");
+    assert.deepEqual(passes, enabled ? [false, true] : [true]);
+  }
+});
 
 test("the advertised Bash example gives a model the same listing as a direct call", async () => {
   const files = initialFiles();

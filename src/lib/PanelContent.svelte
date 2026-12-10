@@ -1,7 +1,8 @@
 <script>
   import { tick } from "svelte";
   import Icon from "./Icon.svelte";
-  import { elapsed, panels, stages } from "./workbench.js";
+  import SessionLog from "./SessionLog.svelte";
+  import { stages } from "./workbench.js";
   import { modelName } from "./provider.js";
   let { panel, session, open, inspect } = $props();
   let history = $state();
@@ -20,7 +21,6 @@
         if (history) history.scrollTop = history.scrollHeight;
       });
   });
-  const sourceColor = (source) => panels.find((item) => item.id === source)?.color || "neutral";
 </script>
 
 {#if panel === "viewer"}
@@ -108,20 +108,7 @@
     {/if}
   </form>
 {:else if panel === "log"}
-  <div class="subhead">
-    <span><i class="dot green"></i> Event stream</span><span class="counter"
-      >{session.events.length}</span
-    >
-  </div>
-  <div class="event-list">
-    {#each session.events.toReversed() as event (event.id)}
-      <button class="event-row" onclick={() => inspect(event.id)}
-        ><i class={"event-dot " + sourceColor(event.source)}></i><code>{event.name}</code><small
-          >{elapsed(event.time)}</small
-        ><Icon name="right" size={12} /></button
-      >
-    {/each}
-  </div>
+  <SessionLog {session} {inspect} />
 {:else if panel === "files"}
   <div class="folder-bar">
     <button class="folder-toggle" aria-expanded={treeOpen} onclick={() => (treeOpen = !treeOpen)}
@@ -216,6 +203,15 @@
         onchange={(e) => session.changeSetting("maxTokens", +e.currentTarget.value)}
         >{#each [64, 128, 256] as n}<option value={n}>{n}</option>{/each}</select
       ></label
+    >
+    <label title="Use one extra local model pass to plan before the first action.">
+      Plan before acting <input
+        class="switch"
+        type="checkbox"
+        disabled={session.active}
+        checked={session.settings.planBeforeActing}
+        onchange={(e) => session.changeSetting("planBeforeActing", e.currentTarget.checked)}
+      /></label
     >
     <label
       >Attach selected file <input

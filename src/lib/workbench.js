@@ -28,19 +28,31 @@ export function initialFiles() {
     },
   ];
 }
-export const defaults = { temperature: 0.1, maxTokens: 128, attachFile: true, requireToken: false };
+export const defaults = {
+  temperature: 0.1,
+  maxTokens: 128,
+  attachFile: true,
+  requireToken: false,
+  planBeforeActing: false,
+};
 
 export function makeRequest(messages, file, settings) {
-  let prompt =
+  const context =
+    settings.attachFile && file
+      ? "\nSelected workspace file: " + file.name + "\n" + file.text.slice(0, 1600)
+      : "";
+  const prompt =
     "You are the local assistant in the Corduroy workbench. Use tools to carry out requests in /workspace. " +
     `To list files, call ${callStart}[bash(command="ls")]${callEnd}. ` +
     "Wait for the tool result, then answer using its output.";
-  if (settings.attachFile && file) {
-    prompt += "\nSelected workspace file: " + file.name + "\n" + file.text.slice(0, 1600);
-  }
   return {
+    ...(settings.planBeforeActing && {
+      planningPrompt:
+        "Draft a short action plan for the latest request. In up to three short steps, identify the files, any tools needed (read, write, edit, bash), and how to check the result. Use plain text. The work will be done in the next pass." +
+        context,
+    }),
     messages: [
-      { role: "system", content: prompt },
+      { role: "system", content: prompt + context },
       ...messages
         .filter((message) => message.role !== "shell" && message.content && !message.failed)
         .slice(-5)

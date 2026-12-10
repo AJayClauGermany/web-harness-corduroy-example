@@ -11,6 +11,8 @@
   let mode = $state("");
   let eventId = $state(1);
   let selectedEvent = $derived(session.events[eventId - 1]);
+  let previousEventId = $derived(session.adjacentEventId(eventId, -1));
+  let nextEventId = $derived(session.adjacentEventId(eventId, 1));
   let fileName = $state("");
   let fileText = $state("");
   let formError = $state("");
@@ -182,12 +184,12 @@
       <p class="event-detail">{selectedEvent.detail}</p>
       {#if selectedEvent.payload}<pre>{selectedEvent.payload}</pre>{/if}
       <div class="event-nav">
-        <button class="small-btn" disabled={eventId <= 1} onclick={() => eventId--}
+        <button class="small-btn" disabled={!previousEventId} onclick={() => (eventId = previousEventId)}
           >← Previous</button
         ><code>{eventId} / {session.events.length}</code><button
           class="small-btn"
-          disabled={eventId >= session.events.length}
-          onclick={() => eventId++}>Next →</button
+          disabled={!nextEventId}
+          onclick={() => (eventId = nextEventId)}>Next →</button
         >
       </div>
     </div>

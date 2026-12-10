@@ -28,6 +28,8 @@ export class Session {
   messages = $state([]);
   draft = $state("");
   events = $state([]);
+  logRows = $state([]);
+  showStreamedText = $state(true);
   token = $state("");
   runtime = $state("auto");
   device = $state("");
@@ -58,6 +60,18 @@ export class Session {
       detail,
       ...extra,
     });
+    const event = this.events.at(-1);
+    const last = this.logRows.at(-1);
+    if (name === "stream.delta" && last?.event.name === name) {
+      last.count++;
+    } else {
+      this.logRows.push({ event, count: 1, expanded: false });
+    }
+  }
+  adjacentEventId(id, direction) {
+    for (let i = id - 1 + direction; i >= 0 && i < this.events.length; i += direction) {
+      if (this.showStreamedText || this.events[i].name !== "stream.delta") return this.events[i].id;
+    }
   }
   selectFile(file) {
     this.fileName = file.name;
@@ -198,6 +212,17 @@ export class Session {
           let raw = "";
           const generate = () =>
             this.provider.request({ type: "generate", request: modelRequest }, signal, (event) => {
+              if (event.type === "plan.start" || event.type === "plan.complete") {
+                this.record(
+                  "model",
+                  event.type,
+                  event.type === "plan.start"
+                    ? "Preparing a local action plan."
+                    : "Planning pass finished.",
+                  { stage: 2 },
+                );
+                return;
+              }
               raw += event.text;
               this.stage = 3;
               this.chunks++;
