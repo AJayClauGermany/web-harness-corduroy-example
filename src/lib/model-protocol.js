@@ -45,9 +45,20 @@ function nativeCalls(source) {
   return calls;
 }
 
+// A tool example inside the initial reasoning block is part of the transcript.
+function initialReasoningEnd(content) {
+  if (!content.trimStart().startsWith("<think>")) return 0;
+  for (const match of content.matchAll(/(`+)[\s\S]*?\1|<\/think>/g)) {
+    if (!match[1]) return match.index + match[0].length;
+  }
+  return content.length;
+}
+
 function lfm3Completion(content) {
   const calls = [];
-  const text = content
+  const boundary = initialReasoningEnd(content);
+  const answer = content
+    .slice(boundary)
     .replace(/<tool_call>([\s\S]*?)<\/tool_call>/g, (_, body) => {
       const fn = /^\s*<function=(\w+)>([\s\S]*?)<\/function>\s*$/.exec(body);
       if (!fn || calls.length >= 8) throw new Error("Invalid LFM3 tool call.");
@@ -63,9 +74,9 @@ function lfm3Completion(content) {
       if (rest.trim()) throw new Error("Invalid LFM3 tool arguments.");
       calls.push({ name: fn[1], arguments: args });
       return "";
-    })
-    .trim();
-  if (/<\/?tool_call>/.test(text) || (!text && !calls.length))
+    });
+  const text = (content.slice(0, boundary) + answer).trim();
+  if (/<\/?tool_call>/.test(answer) || (!answer.trim() && !calls.length))
     throw new Error("Incomplete LFM3 response. Try increasing Max tokens per response.");
   return { text, calls };
 }
@@ -112,15 +123,17 @@ export function parseCompletion(raw, modelType) {
 // A tokenizer chunk may stop in the middle of a marker. Hide protocol tokens
 // from the chat preview while the full raw completion goes to the harness.
 export function visiblePrefix(raw, modelType) {
-  for (const marker of [modelType === "lfm3" ? "<tool_call>" : callStart, endOfMessage]) {
-    const index = raw.indexOf(marker);
-    if (index >= 0) raw = raw.slice(0, index);
-    for (let n = Math.min(marker.length - 1, raw.length); n > 0; n--) {
-      if (raw.endsWith(marker.slice(0, n))) {
-        raw = raw.slice(0, -n);
-        break;
-      }
-    }
+  raw = beforeMarker(raw, endOfMessage);
+  const boundary = modelType === "lfm3" ? initialReasoningEnd(raw) : 0;
+  const marker = modelType === "lfm3" ? "<tool_call>" : callStart;
+  return raw.slice(0, boundary) + beforeMarker(raw.slice(boundary), marker);
+}
+
+function beforeMarker(raw, marker) {
+  const index = raw.indexOf(marker);
+  if (index >= 0) return raw.slice(0, index);
+  for (let n = Math.min(marker.length - 1, raw.length); n > 0; n--) {
+    if (raw.endsWith(marker.slice(0, n))) return raw.slice(0, -n);
   }
   return raw;
 }

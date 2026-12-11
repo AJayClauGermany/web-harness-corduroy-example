@@ -244,6 +244,7 @@ test("LFM3 tool calls round trip through Corduroy and the selected model's messa
     "<tool_call>\n<function=write>\n<parameter=path>\nhi.txt\n</parameter>\n<parameter=content>\nHi!\nHello!\n</parameter>\n</function>\n</tool_call>";
   assert.doesNotMatch(input.messages[0].content, /tool_call_start/);
   assert.equal(visiblePrefix("One moment.<tool_ca", "lfm3"), "One moment.");
+  assert.throws(() => parseCompletion("<think>Still working. " + tool, "lfm3"), /Incomplete/);
   assert.throws(() => parseCompletion(tool.replace("</tool_call>", ""), "lfm3"), /Incomplete/);
   const answer = await runHarness(module, input, {
     modelType: "lfm3",

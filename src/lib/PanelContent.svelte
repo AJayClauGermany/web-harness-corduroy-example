@@ -3,6 +3,7 @@
   import Icon from "./Icon.svelte";
   import Configuration from "./Configuration.svelte";
   import ModelFiles from "./ModelFiles.svelte";
+  import ChatParts from "./ChatParts.svelte";
   import SessionLog from "./SessionLog.svelte";
   import { stages } from "./workbench.js";
   import { droppedFiles, weightSize } from "./local-model.js";
@@ -22,12 +23,12 @@
     session.draft = "";
     session.run(message);
   }
-  $effect(() => {
-    const last = session.messages.at(-1);
-    if (last && (last.role === "shell" || last.content) && history)
-      tick().then(() => {
-        if (history) history.scrollTop = history.scrollHeight;
-      });
+  $effect.pre(() => {
+    const viewport = history;
+    if (!viewport || !session.messages.length || !session.events.length) return;
+    // Follow transcript changes only while the reader is at the bottom.
+    if (viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 8)
+      tick().then(() => { viewport.scrollTop = viewport.scrollHeight; });
   });
 </script>
 
@@ -80,15 +81,19 @@
         {#if message.role === "shell"}
           <b>Workspace shell</b>
           <p><code>{message.command}</code></p>
-          <p class:error={message.failed}><samp>{message.content || "(no output)"}</samp></p>
+          <p class:error={message.failed}><samp>{message.running ? "Running…" : message.content || "(no output)"}</samp></p>
         {:else}
           <b>{message.role === "user" ? "You" : "Local model"}</b>
-          <p>{message.content || (session.active ? "Generating…" : "No response.")}</p>
+          {#if message.parts}
+            <ChatParts parts={message.parts} {inspect} />
+          {:else}
+            <p>{message.content}</p>
+          {/if}
         {/if}
       </div>
     {/each}
   </div>
-  {#if session.error}<div class="error" role="alert">{session.error}</div>{/if}
+  {#if session.error && session.messages.at(-1)?.parts?.at(-1)?.title !== session.error}<div class="error" role="alert">{session.error}</div>{/if}
   <form
     class="composer"
     onsubmit={(event) => {

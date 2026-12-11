@@ -4,8 +4,8 @@ import { logHeader, journalLine, nativeJournalCommit } from "./session-journal.j
 import initialAgentFile from "./corduroy.toml?raw";
 import { BrowserProvider } from "./provider.js";
 import { inspectLocalModel } from "./local-model.js";
-import { visiblePrefix } from "./model-protocol.js";
 import { Workspace } from "./workspace-tools.js";
+import { ChatTurn } from "./chat-turn.js";
 import { runHarness } from "./harness.js";
 import wasmUrl from "./wasm/corduroy.wasm?url&inline";
 
@@ -67,6 +67,7 @@ export class Session {
   sessionId = crypto.randomUUID().slice(0, 8);
   start = performance.now();
   controller;
+  chatTurn;
   constructor(previous) {
     // The idle worker owns the loaded weights. Each generation receives its
     // conversation from the new session.
@@ -129,6 +130,8 @@ export class Session {
     this.journalTime = Math.max(this.journalTime, this.epoch + Math.floor(event.time));
     this.journal.text += journalLine(event, this.sessionId, this.journalTime);
     this.showEvent(event);
+    this.chatTurn?.workbench(event);
+    return event.id;
   }
   recordNative(batch, ids) {
     if (!batch.length) return;
@@ -136,6 +139,7 @@ export class Session {
     const commit = nativeJournalCommit(batch, ids, this.events.length + 1, this.journalTime);
     this.journal.text += JSON.stringify(commit) + "\n";
     for (const [index, event] of commit.entries()) {
+      this.chatTurn?.native(event);
       this.showEvent({
         id: event.id,
         time: event.time - this.epoch,
@@ -266,10 +270,32 @@ export class Session {
     if (!this.token)
       throw new Error("Issue a session token in Credentials, then send your message again.");
   }
+  async executeTool(call, signal) {
+    // The native journal records a successful signal delivery even when the host tool failed.
+    try {
+      const output = await this.workspace.execute(call, signal);
+      if (call.name === "bash") {
+        const { exitCode } = JSON.parse(output);
+        if (exitCode !== 0)
+          this.record("harness", "tool.error", "bash exited with code " + exitCode);
+      }
+      return output;
+    } catch (error) {
+      this.record("harness", "tool.error", error.message);
+      throw error;
+    }
+  }
   async runShell(input, signal) {
     const command = input.slice(1).trimStart();
     const call = { name: "bash", arguments: { command } };
-    const message = { role: "shell", command: input, content: "", failed: false };
+    this.messages.push({
+      role: "shell",
+      command: input,
+      content: "",
+      failed: false,
+      running: true,
+    });
+    const message = this.messages.at(-1);
     let result;
     try {
       if (!command) throw new Error("Enter a command after !, for example !ls.");
@@ -288,7 +314,7 @@ export class Session {
       message.content = error.message;
       message.failed = true;
     }
-    this.messages.push(message);
+    message.running = false;
     this.record("chat", message.failed ? "shell.error" : "shell.result", input, {
       payload: JSON.stringify({ command, ...(result ?? { error: message.content }) }, null, 2),
     });
@@ -358,6 +384,9 @@ export class Session {
         fileTotal: this.file?.text.length ?? 0,
         firstEvent: this.events.length,
       };
+      this.messages.push({ role: "assistant", content: "", parts: [] });
+      reply = this.messages.at(-1);
+      this.chatTurn = new ChatTurn(reply.parts, this.localModel?.architecture);
       this.record(
         "harness",
         "context.assemble",
@@ -368,8 +397,6 @@ export class Session {
       );
       this.checkCredential();
       this.stage = 2;
-      this.messages.push({ role: "assistant", content: "" });
-      reply = this.messages[this.messages.length - 1];
       const nativeIds = new Map();
       reply.content = await runHarness(await harnessModule(), request, {
         signal,
@@ -378,20 +405,27 @@ export class Session {
         max_output_tokens: this.settings.max_output_tokens,
         model: this.modelName,
         modelType: this.localModel?.architecture,
-        execute: (call) => this.workspace.execute(call, signal),
+        execute: (call) => this.executeTool(call, signal),
         onCommit: (batch) => this.recordNative(batch, nativeIds),
         generate: async (modelRequest, modelSignal) => {
           this.stage = 2;
           await this.prepare(modelSignal);
-          this.record("harness", "request.send", "Corduroy called the browser model.", {
-            stage: 2,
-            payload: JSON.stringify(modelRequest, null, 2),
-          });
-          reply.content = "";
-          let raw = "";
-          const requestId = this.events.length;
           let outputTokens = 0;
           const generate = async () => {
+            const requestId = this.record(
+              "harness",
+              "request.send",
+              modelRequest.model +
+                " · " +
+                modelRequest.messages.length +
+                " messages · " +
+                modelRequest.tools.length +
+                " tools",
+              {
+                stage: 2,
+                payload: JSON.stringify(modelRequest, null, 2),
+              },
+            );
             let pass;
             try {
               const text = await this.provider.request(
@@ -407,6 +441,13 @@ export class Session {
                       status: "Generating",
                     });
                     pass = this.passes.at(-1);
+                    if (event.thinkingPrefill)
+                      this.record(
+                        "model",
+                        "reasoning.start",
+                        "The assistant prompt opens a thinking block.",
+                        { stage: 2 },
+                      );
                     return;
                   }
                   if (event.type === "model.output" && pass) {
@@ -426,15 +467,13 @@ export class Session {
                       event.type === "plan.start"
                         ? "Preparing a local action plan."
                         : "Planning pass finished.",
-                      { stage: 2 },
+                      { stage: 2, payload: event.plan },
                     );
                     return;
                   }
                   if (event.type !== "delta") return;
-                  raw += event.text;
                   this.stage = 3;
                   this.chunks++;
-                  reply.content = visiblePrefix(raw, this.localModel?.architecture);
                   this.record("model", "stream.delta", event.text, { stage: 3 });
                 },
               );
@@ -461,8 +500,6 @@ export class Session {
             });
             this.modelState = "Unloaded";
             this.device = "";
-            raw = "";
-            reply.content = "";
             await this.prepare(modelSignal, "wasm");
             return generate();
           }
@@ -496,6 +533,7 @@ export class Session {
       if (text && !text.startsWith("!") && this.turnContext)
         this.turnContext.lastEvent = this.events.length;
       this.controller = undefined;
+      this.chatTurn = undefined;
       this.stage = -1;
       this.active = false;
     }

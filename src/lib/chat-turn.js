@@ -1,0 +1,167 @@
+import { visiblePrefix } from "./model-protocol.js";
+
+// Older streams may only contain the closing tag. Classify their prefix once it arrives.
+function splitThinking(content, streaming) {
+  if (streaming) {
+    const markerStart = content.lastIndexOf("<");
+    const tail = markerStart < 0 ? "" : content.slice(markerStart);
+    if (tail && ["<think>", "</think>"].some((tag) => tag.startsWith(tail) && tail !== tag))
+      content = content.slice(0, -tail.length);
+  }
+
+  const segments = [];
+  let start = 0;
+  let thinking = false;
+  function append(text, reasoning, status) {
+    if (text.trim() || (reasoning && status === "Thinking"))
+      segments.push({ kind: reasoning ? "reasoning" : "text", content: text, status });
+  }
+
+  // Quoted markers in Markdown code are literal examples.
+  for (const marker of content.matchAll(/(`+)[\s\S]*?\1|<\/?think>/g)) {
+    if (marker[1]) continue;
+    const closing = marker[0] === "</think>";
+    const implicit = closing && start === 0;
+    append(
+      content.slice(start, marker.index),
+      thinking || implicit,
+      thinking || implicit ? "Done" : undefined,
+    );
+    thinking = !closing;
+    start = marker.index + marker[0].length;
+  }
+  append(
+    content.slice(start),
+    thinking,
+    thinking ? (streaming ? "Thinking" : "Incomplete") : undefined,
+  );
+  return segments;
+}
+
+// One projection per operator turn. Event IDs refer back to the append-only journal.
+export class ChatTurn {
+  constructor(parts, modelType) {
+    this.parts = parts;
+    this.calls = new Map();
+    this.preview = [];
+    this.modelType = modelType;
+  }
+
+  add(kind, title, event, status = "Done") {
+    this.parts.push({ id: event.id, kind, title, status, detail: event.detail });
+    // Read back the reactive object when the transcript belongs to a Svelte session.
+    return this.parts.at(-1);
+  }
+
+  text(id, content, streaming) {
+    const segments = splitThinking(content, streaming);
+    for (const [i, segment] of segments.entries()) {
+      let part = this.preview[i];
+      if (!part) {
+        this.parts.push({ id });
+        part = this.parts.at(-1);
+        this.preview.push(part);
+      }
+      if (segment.status === "Done") part.endId ??= id;
+      else part.endId = undefined;
+      Object.assign(part, segment);
+    }
+    for (const unused of this.preview.splice(segments.length))
+      this.parts.splice(this.parts.indexOf(unused), 1);
+  }
+
+  settle(part, event, status = "Done") {
+    if (!part) return;
+    part.status = status;
+    part.endId = event.id;
+  }
+
+  workbench(event) {
+    switch (event.name) {
+      case "context.assemble":
+        this.add("context", "Context assembled", event);
+        break;
+      case "model.load":
+        this.loading = this.add("model", "Load model", event, "Running");
+        break;
+      case "model.ready":
+        this.settle(this.loading, event);
+        if (this.loading) this.loading.detail = event.detail;
+        break;
+      case "request.send":
+        this.request = this.add("model", "Model request", event, "Running");
+        this.preview = [];
+        this.raw = "";
+        break;
+      case "reasoning.start":
+        this.raw = "<think>";
+        this.text(event.id, this.raw, true);
+        break;
+      case "stream.delta":
+        this.raw += event.detail;
+        this.text(event.id, visiblePrefix(this.raw, this.modelType), true);
+        break;
+      case "tool.error":
+        this.workspaceFailed = true;
+        break;
+      case "plan.start":
+        this.plan = this.add("plan", "Action plan", event, "Thinking");
+        break;
+      case "plan.complete":
+        this.settle(this.plan, event);
+        if (this.plan)
+          this.plan.detail = event.payload || "Planning finished without usable steps.";
+        break;
+      case "runtime.fallback":
+        this.endPending(event, "Retried");
+        this.add("model", "Retry on CPU", event);
+        break;
+      case "runtime.error":
+      case "turn.stop": {
+        const status = event.name === "turn.stop" ? "Stopped" : "Failed";
+        this.endPending(event, status);
+        this.add("error", event.detail, event, status);
+        break;
+      }
+    }
+  }
+
+  endPending(event, status) {
+    for (const part of this.parts) {
+      if (["Running", "Thinking", "Queued"].includes(part.status)) this.settle(part, event, status);
+    }
+    this.preview = [];
+  }
+
+  native(event) {
+    const relevant =
+      event.topic.startsWith("tool/") || (event.topic === "message" && event.source === "agent");
+    if (!relevant) return;
+    // The v4 journal keeps payloads as strings when JSON cannot round-trip exactly.
+    const data = typeof event.payload === "string" ? JSON.parse(event.payload) : event.payload;
+    if (event.topic === "message" && event.source === "agent") {
+      const content = data.parts
+        .filter((part) => part.type === "text")
+        .map((part) => part.text)
+        .join("\n");
+      this.text(event.id, content, false);
+      this.preview = [];
+      this.settle(this.request, event);
+    } else if (event.topic === "tool/call") {
+      const part = this.add("tool", data.tool, event, "Queued");
+      part.input = data.input;
+      this.calls.set(event.id, part);
+    } else if (event.topic === "tool/start" || event.topic === "tool/result") {
+      const part = this.calls.get(event.cause);
+      if (!part) return;
+      if (event.topic === "tool/start") {
+        part.status = "Running";
+      } else {
+        part.output = data.output ?? data.error;
+        const hostFailed = data.signal && this.workspaceFailed;
+        this.settle(part, event, data.ok === false || hostFailed ? "Failed" : "Done");
+        if (data.signal) this.workspaceFailed = false;
+      }
+    }
+  }
+}
