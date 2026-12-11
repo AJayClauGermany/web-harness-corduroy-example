@@ -1,0 +1,121 @@
+# Corduroy agent · browser workspace
+system = "You are the local assistant in the Corduroy workbench. Use tools to carry out requests in {workspace}."
+provider = "main"
+model = "LFM2.5-350M"
+max_turns = 50
+log = "{data}/log.jsonl" # the session journal inside /workspace
+# max_seconds = 300          # optional seconds per run
+# max_output_tokens = 16000  # optional total output budget across requests
+
+[providers.main]
+kind = "browser" # the selected Transformers.js ONNX provider
+temperature = 0.1
+streaming = true
+# max_tokens = 4096          # optional cap per response (omit for automatic)
+# Automatic uses the model's output limit, then a quarter of its context
+# (at least 1024 tokens), or 4096 for an unknown context. Each pass is
+# bounded by the space left after the formatted prompt and tools.
+
+# [providers.main.models."LFM2.5-350M"]
+# context_tokens = 32768     # optional model context override
+# output_tokens = 8192       # optional default output cap for this model
+
+[workbench] # browser host settings
+plan_before_acting = false
+attach_file = true
+require_token = false
+runtime = "auto"
+# weight_variant = "q4"      # omit to use the selected model's preferred variant
+
+# Native Corduroy options · reference only in the browser
+# Placeholders in native paths and strings: {workspace}, {data}, {home}.
+#
+# [providers.main]           # native HTTP providers
+# kind = "ollama"            # also openai, anthropic, compatible APIs and oi-kit providers
+# base_url = "http://localhost:11434"
+# api_key_env = "API_KEY"    # environment variable name
+# secret = "main"            # named secret source
+# headers = {}               # additional request headers
+# timeout_seconds = 600      # per request attempt
+# thinking = "medium"        # off, low, medium, high, max
+#
+# [providers.main.models."<model>"]
+# takes = ["text"]           # accepted content types
+# returns = ["text"]         # generated content types
+# tools = true               # native tool capability declaration
+#
+# [kernels.shell]            # browser bash uses Just Bash in /workspace
+# kind = "shell"             # shell or powershell
+# dir = "{workspace}"
+# program = "sh"
+# prefix = []                # command prefix
+# env = {}                   # explicit environment
+# pass = []                  # inherited variable names
+#
+# [secrets.main]
+# kind = "keyring"           # keyring, env, chatgpt
+# env = "API_KEY"            # for env secrets
+# hosts = ["example.org"]    # optional host scope for env
+# keep = "keyring"           # chatgpt sign-in storage: keyring or file
+#
+# [mcp.example]              # stdio command or HTTP URL
+# command = "server"
+# args = []
+# env = {}
+# kernel = "shell"
+# url = "https://example.org/mcp"
+# secret = "main"            # HTTP bearer credential
+# bearer_token_env = "TOKEN" # alternative credential source
+# timeout_seconds = 60
+#
+# [extensions.page]
+# kind = "page"              # port is optional
+# port = 4747
+# [extensions.nudges]
+# kind = "nudges"
+# empty_answer = true
+# repeats = 3
+# Other extension kinds include shell-kernel, powershell-kernel, env-secret,
+# mcp and http-client. Each kind defines its own configuration.
+#
+# [[add-ons]]                # native components in load order
+# name = "pi-tools"
+# path = "pi_tools.wasm"
+# enabled = true
+# config = { kernel = "shell" }
+# replaces = []
+# wait_seconds = 120
+# [add-ons.grants]           # capability scopes: pattern, list, or allow/deny
+# kernel = "shell"
+# fs-read = ["{workspace}", "{workspace}/*"]
+# fs-write = { allow = ["{workspace}/*"], deny = ["{workspace}/.git/*"] }
+# Other grant names: events, log, clock, random, tools, state, service,
+# add-ons, llm, secret, http, log-read and session.
+# Native init also lists lean-shell, search, fetch, skills, approval, inspect,
+# hints, today, todo, memory, recall, summarize, review, subagents, compact,
+# viewer and plugin-manager. The browser registers read, write, edit and bash.
+#
+# [experimental]             # native prototypes, off by default
+# tool_seconds = 0
+# tool_input = false
+# trim_results = 0
+# tool_descriptions = "full"
+# go_on = 0
+# fallback = ""
+# queue = "off"
+# store = "file"
+# loop = ""
+# tool_names = false         # also accepts a table mapping tool to add-on
+# packages = false
+# scheduler = false
+# shaping = false
+# page_json = false
+# [experimental.harnesses.other]
+# command = "corduroy"
+# args = ["acp"]
+# env = {}
+# kernel = "shell"
+# cwd = "{workspace}"
+# permissions = "gated"
+# timeout_seconds = 60
+# purpose = "Delegate tasks to another agent."

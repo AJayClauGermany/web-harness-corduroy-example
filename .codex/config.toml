@@ -1,0 +1,66 @@
+default_permissions = "repo-local"
+approval_policy = "on-request"
+approvals_reviewer = "auto_review"
+web_search = "live"
+
+[tools.web_search]
+allowed_domains = [
+    "pnpm.io",
+    "nodejs.org",
+    "developer.mozilla.org",
+    "svelte.dev",
+    "neobrutalism-svelte.flenze.com",
+    "shadcn-svelte.com",
+    "www.shadcn-svelte.com",
+    "tailwindcss.com",
+    "viteplus.dev",
+]
+
+[mcp_servers.svelte]
+url = "https://mcp.svelte.dev/mcp"
+enabled_tools = ["list-sections", "get-documentation"]
+
+[shell_environment_policy.set]
+# Keep sandboxed Git independent of personal Git configuration.
+GIT_CONFIG_GLOBAL = "/dev/null"
+# Codex adds the active model ID to these names when available.
+GIT_AUTHOR_NAME = "Codex"
+GIT_AUTHOR_EMAIL = "codex@agent.invalid"
+GIT_COMMITTER_NAME = "Codex"
+GIT_COMMITTER_EMAIL = "codex@agent.invalid"
+GIT_OPTIONAL_LOCKS = "0"
+# Give pnpm a directly executable shell for package scripts.
+npm_config_script_shell = "/bin/sh"
+
+[permissions.repo-local.filesystem]
+":minimal" = "read"
+# Update this exact read grant if the reference checkout moves.
+"~/Documents/GitHub/corduroy-harness" = "read"
+# Standalone pnpm executables installed by mise on this machine.
+"~/.local/share/mise/installs/pnpm" = "read"
+"/System/Library/OpenSSL" = "read"
+# Standalone Node runtime for project-local Vite+ commands.
+"~/.volta/tools/image/node/24.14.1/bin/node" = "read"
+
+[permissions.repo-local.filesystem.":workspace_roots"]
+"." = "write"
+".git" = "read"
+# Stage and commit on local branches within the sandbox.
+".git/index" = "write"
+".git/index.lock" = "write"
+".git/objects" = "write"
+".git/COMMIT_EDITMSG" = "write"
+# Git clears AUTO_MERGE as part of commit cleanup.
+".git/AUTO_MERGE" = "write"
+".git/AUTO_MERGE.lock" = "write"
+".git/packed-refs.lock" = "write"
+".git/HEAD.lock" = "write"
+".git/refs/heads" = "write"
+".git/logs/HEAD" = "write"
+".git/logs/refs/heads" = "write"
+".codex" = "read"
+".agents" = "read"
+".aws" = "read"
+
+[permissions.repo-local.network]
+enabled = false
