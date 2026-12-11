@@ -43,8 +43,23 @@ export function workspaceExtension(execute) {
       resultTokens: 1024,
       keep: "head",
       errand: true,
-      run: (input) => execute({ name, arguments: input }),
+      run: async (input) => reported(await execute({ name, arguments: input })),
     })),
+  };
+}
+
+/**
+ * What a workspace tool returned, as the agent takes it. A shell command's exit status is
+ * what its work came to, not whether the call failed: `grep` finding nothing exits 1. So
+ * the call succeeds, its text is the command's JSON as before, and the exit status is
+ * recorded beside it as `returned` (a prototype of the harness's, X42), where a reader
+ * finds it without parsing the text.
+ */
+export function reported(result) {
+  if (result === null || typeof result !== "object" || !("exitCode" in result)) return result;
+  return {
+    content: [{ type: "text", text: JSON.stringify(result) }],
+    returned: { code: result.exitCode },
   };
 }
 

@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   agentOptions,
   recent,
+  reported,
   runTurn,
   startCorduroy,
   workbenchAgent,
@@ -462,4 +463,15 @@ test("what the model writes is shown live, and a retry on another device is reco
   assert.deepEqual(shown, ["lost", "restarted", "Hello"]);
   assert.match(payloads(agent, "model/retry")[0].reason, /WebGPU generation failed/);
   assert.equal(payloads(agent, "workbench/stream/delta").length, 0);
+});
+
+test("a shell command's exit status is reported beside its result, and the call succeeds", () => {
+  const ran = { exitCode: 1, stdout: "", stderr: "no match" };
+  assert.deepEqual(reported(ran), {
+    content: [{ type: "text", text: JSON.stringify(ran) }],
+    returned: { code: 1 },
+  });
+  // Anything but a command's result is the tool's result as it is.
+  assert.equal(reported("# Notes"), "# Notes");
+  assert.equal(reported(null), null);
 });

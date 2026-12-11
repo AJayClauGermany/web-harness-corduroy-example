@@ -242,3 +242,23 @@ test("a prompt-prefilled LFM3 turn shows thinking before output, then a normal t
   );
   assert.equal(parts.at(-1).content, "Finished.");
 });
+
+test("a command that ran and exited 1 is shown by its exit status, not as a failure", async () => {
+  const parts = [];
+  let request = 0;
+  const answer = await drive({
+    parts,
+    prompt: "Look for TODO.",
+    async generate() {
+      if (request++ === 0) return callStart + '[bash(command="grep TODO notes.md")]' + callEnd;
+      return "No TODO there.";
+    },
+    async execute() {
+      return { exitCode: 1, stdout: "", stderr: "" };
+    },
+  });
+  assert.equal(answer, "No TODO there.");
+  const tool = parts.find((part) => part.kind === "tool");
+  assert.equal(tool.status, "Exit 1");
+  assert.deepEqual(JSON.parse(tool.output), { exitCode: 1, stdout: "", stderr: "" });
+});

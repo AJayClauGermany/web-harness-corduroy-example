@@ -38,15 +38,13 @@ function splitThinking(content, streaming) {
   return segments;
 }
 
-// A bash call that ran and exited with a failure: Corduroy recorded its output, not a failure.
-function exitedBadly(part) {
-  if (part.title !== "bash") return false;
-  try {
-    const exitCode = JSON.parse(part.output)?.exitCode;
-    return exitCode !== undefined && exitCode !== 0;
-  } catch {
-    return false;
-  }
+// How a finished call stands: Failed where the call failed, and where it ran, what its tool
+// said its work came to. A command that exited 1 ran: it is shown as its exit status, not as
+// a failure (`returned`, a prototype of the harness's, X42).
+function standing(result) {
+  if (result.ok === false) return "Failed";
+  const code = result.returned?.code;
+  return code !== undefined && code !== 0 ? `Exit ${code}` : "Done";
 }
 
 // One projection per operator turn. Event IDs refer back to the append-only journal.
@@ -170,8 +168,8 @@ export class ChatTurn {
       if (event.topic === "tool/start") {
         part.status = "Running";
       } else {
-        part.output = data.output ?? data.error;
-        this.settle(part, event, data.ok === false || exitedBadly(part) ? "Failed" : "Done");
+        part.output = data.output;
+        this.settle(part, event, standing(data));
       }
     }
   }
