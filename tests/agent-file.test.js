@@ -62,7 +62,7 @@ test("invalid, misspelled and native-only active settings are rejected", () => {
   for (const invalid of [
     'max_seconds = "30"',
     "max_output_tokens = -1",
-    'log = "log.jsonl"',
+    'logg = "log.jsonl"',
     "[mcp.example]\nurl = 'http://localhost'",
   ])
     assert.throws(() => read(invalid + "\n" + initial));
@@ -147,4 +147,90 @@ test("shell refresh, controls and file edits keep a single validated agent file"
   );
   assert.equal(await workspace.read(file.name), initial);
   assert.equal(data.get(path), initial);
+});
+
+test("structured edits address run, provider, named model and workbench fields", () => {
+  const edits = [
+    [["system"], "First line\nSecond # line"],
+    [["log"], "{workspace}/logs/run.jsonl"],
+    [["max_seconds"], 0],
+    [["max_output_tokens"], 32000],
+    [["providers", "other.provider", "kind"], "browser"],
+    [["provider"], "other.provider"],
+    [["providers", "other.provider", "streaming"], false],
+    [["providers", "other.provider", "models", defaultModelName, "context_tokens"], 32768],
+    [["providers", "other.provider", "models", defaultModelName, "output_tokens"], 8192],
+    [["workbench", "runtime"], "wasm"],
+    [["workbench", "plan_before_acting"], true],
+    [["workbench", "attach_file"], false],
+    [["workbench", "require_token"], true],
+    [["workbench", "weight_variant"], "q4"],
+  ];
+  let text = initial;
+  for (const [path, value] of edits) text = setAgentScalar(text, path, value);
+  const config = read(text);
+  for (const [path, value] of edits)
+    assert.equal(
+      path.reduce((obj, key) => obj[key], config.document),
+      value,
+    );
+  assert.equal(config.logFilename, "logs/run.jsonl");
+  assert.equal(config.streaming, false);
+  assert.equal(config.attachFile, false);
+  assert.equal(config.planBeforeActing, true);
+  assert.equal(config.requireToken, true);
+  assert.equal(config.max_seconds, 0);
+  assert.equal(config.max_output_tokens, 32000);
+  assert.equal(config.output_tokens, 8192);
+  assert.equal(config.runtime, "wasm");
+  assert.ok(text.includes("# Native Corduroy options"));
+  text = setAgentScalar(
+    text,
+    ["providers", "other.provider", "models", defaultModelName, "context_tokens"],
+    undefined,
+  );
+  assert.equal(read(text).context_tokens, undefined);
+  assert.equal(read(text).output_tokens, 8192);
+});
+
+test("controls update multiline, inline and dotted TOML while preserving other assignments", () => {
+  const source = `system = """Line one
+line two # prompt""" # system note
+provider = 'main'
+model = 'LFM2.5-350M'
+providers = { main = { kind = "browser", streaming = true } } # all providers
+# retain this comment
+workbench.attach_file = false
+`;
+  let text = setAgentScalar(source, ["system"], "Line A\nLine B");
+  text = setAgentScalar(text, ["providers", "main", "streaming"], false);
+  text = setAgentScalar(
+    text,
+    ["providers", "main", "models", defaultModelName, "output_tokens"],
+    6000,
+  );
+  text = setAgentScalar(text, ["workbench", "attach_file"], undefined);
+  const config = read(text);
+  assert.equal(config.system, "Line A\nLine B");
+  assert.equal(config.streaming, false);
+  assert.equal(config.output_tokens, 6000);
+  assert.equal(config.attachFile, true);
+  assert.ok(text.includes("# system note"));
+  assert.ok(text.includes("# all providers"));
+  assert.ok(text.includes("# retain this comment"));
+});
+
+test("older files inherit the session journal and browser settings", () => {
+  const source = `provider = "main"
+model = "LFM2.5-350M"
+[providers.main]
+kind = "browser"`;
+  const settings = read(source);
+  assert.equal(settings.logFilename, ".corduroy/log.jsonl");
+  assert.equal(settings.runtime, "auto");
+  assert.equal(settings.attachFile, true);
+  assert.equal(settings.planBeforeActing, false);
+  for (const value of ['"../outside"', '"/other/file"', '"/workspace/"', '""', "true"])
+    assert.throws(() => read("log = " + value + "\n" + source), /log|workspace/);
+  assert.throws(() => read(source + '\n[workbench]\nattach_file = "true"'), /true or false/);
 });

@@ -1,33 +1,16 @@
 <script>
   import { tick } from "svelte";
   import Icon from "./Icon.svelte";
+  import Configuration from "./Configuration.svelte";
+  import ModelFiles from "./ModelFiles.svelte";
   import SessionLog from "./SessionLog.svelte";
   import { stages } from "./workbench.js";
-  import { droppedFiles, pickedFiles, weightSize } from "./local-model.js";
+  import { droppedFiles, weightSize } from "./local-model.js";
   let { panel, session, open, inspect } = $props();
   let history = $state();
   let treeOpen = $state(true);
   let chatInput = $state();
-  let folderInput = $state();
-  let filesInput = $state();
   let dragging = $state(false);
-  let configError = $state("");
-  function setNumber(key, event) {
-    const input = event.currentTarget;
-    try {
-      if (!input.validity.valid) throw new Error(input.validationMessage);
-      session.changeSetting(key, input.value === "" ? undefined : input.valueAsNumber);
-      configError = "";
-    } catch (error) {
-      configError = error.message;
-      input.value = session.settings[key] ?? "";
-    }
-  }
-  function pick(event) {
-    const entries = pickedFiles(event.currentTarget.files);
-    event.currentTarget.value = "";
-    if (entries.length) session.importModel(() => entries);
-  }
   function drop(event) {
     event.preventDefault();
     dragging = false;
@@ -53,7 +36,7 @@
   <div class="file-tab">
     <Icon name="file" size={15} /><strong>{session.fileName}</strong><button
       class="icon-btn end"
-      aria-label="Edit selected file" disabled={session.active}
+      aria-label="Edit selected file" title={session.file === session.journal ? "The live session journal is append-only" : "Edit selected file"} disabled={session.active || session.file === session.journal}
       onclick={() => open("edit")}><Icon name="edit" size={14} /></button
     >
   </div>
@@ -69,7 +52,7 @@
       ? "Markdown"
       : session.fileName.endsWith(".json")
         ? "JSON"
-        : session.fileName.endsWith(".toml") ? "TOML" : "Plain text"}<span class="end">{session.file.text.split("\n").length} lines</span>
+        : session.file === session.journal ? "Session journal · JSON Lines" : session.fileName.endsWith(".toml") ? "TOML" : "Plain text"}<span class="end">{session.file.text.split("\n").length} lines</span>
   </div>
   {:else}
     <p class="panel-foot">No files in /workspace.</p>
@@ -137,7 +120,7 @@
     {/if}
   </form>
 {:else if panel === "log"}
-  <SessionLog {session} {inspect} />
+  <SessionLog {session} {inspect} {open} />
 {:else if panel === "files"}
   <div class="folder-bar">
     <button class="folder-toggle" aria-expanded={treeOpen} onclick={() => (treeOpen = !treeOpen)}
@@ -210,70 +193,7 @@
   </div>
   <div class="panel-foot"><Icon name="lock" size={12} />Session only</div>
 {:else if panel === "config"}
-  <div class="settings">
-    <fieldset>
-      <legend>Corduroy harness</legend>
-      <label title="Maximum model requests for one chat message. Zero stops before the first request.">
-        Max model turns per run
-        <input
-          type="number"
-          min="0"
-          max="4294967295"
-          step="1"
-          required
-          disabled={session.active}
-          value={session.settings.max_turns}
-          onchange={(e) => setNumber("max_turns", e)}
-        />
-      </label>
-
-    </fieldset>
-    <fieldset>
-      <legend>Model provider</legend>
-      <label>Temperature
-        <input type="number" min="0" max="2" step="any" placeholder="Model default"
-          disabled={session.active} value={session.settings.temperature ?? ""}
-          onchange={(e) => setNumber("temperature", e)} />
-      </label>
-      <label title="Leave blank to use the model's automatic output budget.">Max tokens per response
-        <input type="number" min="1" max="4294967295" step="1" placeholder="Automatic"
-          disabled={session.active} value={session.settings.maxTokens ?? ""}
-          onchange={(e) => setNumber("maxTokens", e)} />
-      </label>
-      {#if configError}<div class="error" role="alert">{configError}</div>{/if}
-      <button class="small-btn" disabled={session.active} onclick={() => open("agent")}>Edit corduroy.toml</button>
-    </fieldset>
-    <fieldset>
-      <legend>Workbench</legend>
-      <label title="Use one extra local model pass to plan before the first action.">
-        Plan before acting <input
-          class="switch"
-          type="checkbox"
-          disabled={session.active}
-          checked={session.settings.planBeforeActing}
-          onchange={(e) => session.changeSetting("planBeforeActing", e.currentTarget.checked)}
-        /></label
-      >
-      <label
-        >Attach selected file <input
-          class="switch"
-          type="checkbox"
-          disabled={session.active}
-          checked={session.settings.attachFile}
-          onchange={(e) => session.changeSetting("attachFile", e.currentTarget.checked)}
-        /></label
-      >
-      <label
-        >Require session token <input
-          class="switch"
-          type="checkbox"
-          disabled={session.active}
-          checked={session.settings.requireToken}
-          onchange={(e) => session.changeSetting("requireToken", e.currentTarget.checked)}
-        /></label
-      >
-    </fieldset>
-  </div>
+  <Configuration {session} {open} />
 {:else if panel === "model"}
   <section class="pad model-body" aria-label="Model selection" class:dragging
     ondragover={(event) => { event.preventDefault(); dragging = !session.active; }}
@@ -308,17 +228,8 @@
             : "Load model"}</button
         ><span>{session.chunks} chunks</span>
       </div>{/if}
-    <div class="model-import">
-      <input hidden type="file" multiple webkitdirectory bind:this={folderInput} onchange={pick} />
-      <input hidden type="file" multiple bind:this={filesInput} onchange={pick} />
-      <button class="small-btn" disabled={session.active} onclick={() => folderInput.click()}>Choose folder</button>
-      <button class="small-btn" disabled={session.active} onclick={() => filesInput.click()}>Choose files</button>
-      <small>or drop an ONNX model folder here</small>
-      {#if session.localModel}
-        <button class="small-btn" disabled={session.active} onclick={() => session.selectModel(null)}>Use default</button>
-      {/if}
-    </div>
-    {#if session.importError}<div class="error" role="alert">{session.importError}</div>{/if}
+    <ModelFiles {session} />
+    <small>or drop an ONNX model folder here</small>
     {#if session.error && session.modelState !== "Ready"}<div class="error">{session.error}</div>{/if}
   </section>
   <div class="panel-foot">

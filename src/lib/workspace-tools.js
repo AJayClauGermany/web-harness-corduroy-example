@@ -53,10 +53,67 @@ async function loadBash() {
 // The file editor works before the shell is downloaded. Once Bash starts,
 // its filesystem owns the contents and the list becomes the viewer's snapshot.
 export class Workspace {
-  constructor(files, load = loadBash, agent) {
+  constructor(files, load = loadBash, agent, journal) {
+    this.journal = journal;
+    this.directories = new Set();
+    this.links = new Set();
     this.agent = agent;
     this.files = files;
     this.load = load;
+  }
+
+  checkJournalPath(name) {
+    const overlaps = (file) =>
+      file === name || name.startsWith(file + "/") || file.startsWith(name + "/");
+    if (
+      this.files.some((file) => file !== this.journal && overlaps(file.name)) ||
+      this.directories.has(name) ||
+      [...this.links].some(overlaps)
+    )
+      throw new Error("The log path conflicts with an existing workspace entry: " + name);
+  }
+
+  // Between commands the journal lives on the host so record() can append
+  // synchronously, even while a shell or provider request is pending.
+  async journalDirectory(name) {
+    const fs = this.bash.fs;
+    let path = root;
+    for (const part of ["", ...name.split("/").slice(0, -1)]) {
+      if (part) path += "/" + part;
+      const stat = await fs.lstat(path).catch(() => null);
+      if (stat?.isDirectory) continue;
+      // A command can replace a parent with a file or link. Preserve the
+      // replacement before recreating the directory, without following links.
+      if (stat) await fs.mv(path, path + ".recovered-" + crypto.randomUUID());
+      await fs.mkdir(path, { recursive: true });
+    }
+  }
+
+  async mountJournal() {
+    if (!this.journal) return;
+    const { name, text } = this.journal;
+    const path = root + "/" + name;
+    const fs = this.bash.fs;
+    await this.journalDirectory(name);
+    if (await fs.lstat(path).catch(() => null))
+      await fs.mv(path, path + ".recovered-" + crypto.randomUUID());
+    await fs.writeFile(path, text);
+    return { name, path, text };
+  }
+
+  async unmountJournal(snapshot) {
+    if (!snapshot) return;
+    const fs = this.bash.fs;
+    await this.journalDirectory(snapshot.name);
+    const stat = await fs.lstat(snapshot.path).catch(() => null);
+    if (stat?.isFile) {
+      const unchanged = (await fs.readFile(snapshot.path)) === snapshot.text;
+      await fs.rm(snapshot.path);
+      if (unchanged) return;
+    } else if (stat) {
+      await fs.mv(snapshot.path, snapshot.path + ".recovered-" + crypto.randomUUID());
+    }
+    throw new Error("The active session journal is append-only: " + snapshot.name);
   }
 
   async shell(command, signal, fromModel = false) {
@@ -67,7 +124,11 @@ export class Workspace {
       this.bash = new Bash({
         cwd: root,
         executionLimitProfile: "hardened",
-        files: Object.fromEntries(this.files.map(({ name, text }) => [root + "/" + name, text])),
+        files: Object.fromEntries(
+          this.files
+            .filter((file) => file !== this.journal)
+            .map(({ name, text }) => [root + "/" + name, text]),
+        ),
       });
       await this.bash.fs.mkdir(root, { recursive: true });
     }
@@ -75,6 +136,7 @@ export class Workspace {
     if (agent) {
       await this.bash.fs.writeFile(root + "/" + agent.file.name, agent.file.text);
     }
+    const snapshot = await this.mountJournal();
     try {
       // Accept the compact ls spelling used by some local models.
       const script = command.replace(/^(\s*)ls(-[laA1hdr]+)(?=[\s|;&<>]|$)/, "$1ls $2");
@@ -82,7 +144,11 @@ export class Workspace {
       return { exitCode, stdout, stderr };
     } finally {
       try {
-        if (agent) await this.collectAgentFile(fromModel);
+        try {
+          await this.unmountJournal(snapshot);
+        } finally {
+          if (agent) await this.collectAgentFile(fromModel);
+        }
       } finally {
         await this.refresh();
       }
@@ -100,6 +166,7 @@ export class Workspace {
       if (!fromModel) {
         try {
           if (text.length > 65536) throw new Error("Files are limited to 64 Ki characters.");
+          if (this.journal) await this.refresh();
           apply(text);
         } catch (error) {
           await fs.writeFile(path, file.text);
@@ -127,22 +194,32 @@ export class Workspace {
     const fs = this.bash.fs;
     const files = [];
     const agent = this.agent;
+    const journal = this.journal;
+    const directories = new Set();
+    const links = new Set();
     async function visit(prefix) {
       const entries = await fs.readdirWithFileTypes(root + "/" + prefix);
       for (const entry of entries) {
         const name = prefix + entry.name;
-        if (name === agent?.file.name) continue;
-        if (entry.isDirectory) await visit(name + "/");
+        if (name === agent?.file.name || name === journal?.name) continue;
+        if (entry.isDirectory) {
+          directories.add(name);
+          await visit(name + "/");
+        } else if (entry.isSymbolicLink) links.add(name);
         else if (entry.isFile) files.push({ name, text: await fs.readFile(root + "/" + name) });
       }
     }
     // A command can remove or move /workspace itself.
     if ((await fs.exists(root)) && (await fs.lstat(root)).isDirectory) await visit("");
+    this.directories = directories;
+    this.links = links;
     if (agent) files.push(agent.file);
+    if (journal) files.push(journal);
     this.files.splice(0, this.files.length, ...files);
   }
 
   async read(name) {
+    if (name === this.journal?.name) return this.journal.text;
     if (name === this.agent?.file.name) return this.agent.file.text;
     if (this.bash) return this.bash.fs.readFile(root + "/" + name);
     const file = this.files.find((item) => item.name === name);
@@ -152,6 +229,9 @@ export class Workspace {
 
   async write(path, content) {
     const name = filename(path);
+    const log = this.journal?.name;
+    if (log && (name === log || name.startsWith(log + "/") || log.startsWith(name + "/")))
+      throw new Error("The active session journal is append-only: " + log);
     if (content.length > 65536) throw new Error("Files are limited to 64 Ki characters.");
     if (name === this.agent?.file.name) {
       this.agent.apply(content);

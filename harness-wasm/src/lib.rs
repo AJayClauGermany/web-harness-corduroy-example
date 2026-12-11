@@ -8,7 +8,9 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 
 use async_trait::async_trait;
-use corduroy_core::{EventStream, Message, Role, ToolCall, ToolError, ToolSpec, tool_fn};
+use corduroy_core::{
+    Event, EventStream, Log, LogError, Message, Role, ToolCall, ToolError, ToolSpec, tool_fn,
+};
 use corduroy_harness::{Harness, ModelReply, ModelRequest, Provider, ProviderError, Status, Usage};
 use serde_json::{Value, json};
 
@@ -91,11 +93,27 @@ impl Provider for BrowserModel {
     }
 }
 
+// The host keeps the tab's journal. Forward the native commit as one batch
+// before the stream delivers its events to the harness.
+struct BrowserJournal;
+
+impl Log for BrowserJournal {
+    fn commit(&mut self, batch: &[Event]) -> Result<(), LogError> {
+        let entries = batch.iter().map(|event| json!({
+            "id": event.id.get(), "time": event.time,
+            "session": event.session.as_ref().map(|session| session.as_str()),
+            "cause": event.cause.map(|cause| cause.get()), "source": event.source.to_string(),
+            "topic": event.topic, "payload": event.payload
+        })).collect();
+        send(3, Value::Array(entries));
+        Ok(())
+    }
+}
+
 async fn run(config: Value) -> Result<String, String> {
-    let events = EventStream::new().with_clock(|| unsafe { now_ms() } as u64);
-    events.subscribe("tool/*", |event| {
-        send(3, json!({"topic":event.topic,"payload":event.payload}));
-    });
+    let events = EventStream::new()
+        .with_clock(|| unsafe { now_ms() } as u64)
+        .with_log(BrowserJournal);
     let max_turns: u32 = serde_json::from_value(config["max_turns"].clone())
         .map_err(|_| "max_turns must be a whole number from 0 to 4294967295")?;
     let harness = Harness::resume(Arc::new(BrowserModel), Arc::new(events))

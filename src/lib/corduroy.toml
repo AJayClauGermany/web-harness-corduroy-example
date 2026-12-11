@@ -3,7 +3,7 @@ system = "You are the local assistant in the Corduroy workbench. Use tools to ca
 provider = "main"
 model = "LFM2.5-350M"
 max_turns = 50
-# log = "{data}/log.jsonl"   # native-only log path (the browser log lives in this tab)
+log = "{data}/log.jsonl" # the session journal inside /workspace
 # max_seconds = 300          # optional seconds per run
 # max_output_tokens = 16000  # optional total output budget across requests
 
@@ -19,6 +19,13 @@ streaming = true
 # [providers.main.models."LFM2.5-350M"]
 # context_tokens = 32768     # optional model context override
 # output_tokens = 8192       # optional default output cap for this model
+
+[workbench] # browser host settings
+plan_before_acting = false
+attach_file = true
+require_token = false
+runtime = "auto"
+# weight_variant = "q4"      # omit to use the selected model's preferred variant
 
 # Native Corduroy options · reference only in the browser
 # Placeholders in native paths and strings: {workspace}, {data}, {home}.

@@ -312,3 +312,25 @@ test("run time budget stops before generation or aborts a pending provider reque
     /time limit/,
   );
 });
+
+test("the compiled Rust harness forwards complete native commits to the workspace journal", async () => {
+  const commits = [];
+  const result = await runHarness(module, request, {
+    signal: new AbortController().signal,
+    generate: ({ messages }) =>
+      messages.at(-1).role === "tool" ? "Finished." : wrapped('[read(path="notes.md")]'),
+    execute: () => "notes",
+    onCommit: (batch) => commits.push(batch),
+  });
+  assert.equal(result, "Finished.");
+  const events = commits.flat();
+  assert.ok(commits.some((batch) => batch.length > 1));
+  assert.ok(events.some((e) => e.source === "user" && e.topic === "message"));
+  assert.ok(events.some((e) => e.source === "agent" && e.topic === "message"));
+  assert.ok(events.some((e) => e.topic === "run/end"));
+  assert.ok(events.some((e) => e.cause !== null));
+  assert.deepEqual(
+    events.map((e) => e.id),
+    events.map((_, i) => i + 1),
+  );
+});

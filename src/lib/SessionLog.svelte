@@ -3,7 +3,7 @@
   import Icon from "./Icon.svelte";
   import { elapsed, panels } from "./workbench.js";
 
-  let { session, inspect } = $props();
+  let { session, inspect, open } = $props();
   let list = $state();
   const sourceColor = (source) => panels.find((panel) => panel.id === source)?.color || "neutral";
 
@@ -25,6 +25,9 @@
   </button>
 {/snippet}
 
+<button class="journal-link" title="Open the live journal in File viewer" onclick={() => { session.selectFile(session.journal); open("viewer"); }}>
+  <Icon name="file" size={13}/>{session.journal.name}
+</button>
 <div class="subhead">
   <span><i class="dot green"></i>{session.events.length} events</span>
   <label class="stream-filter"><input type="checkbox" bind:checked={session.showStreamedText} />Show streamed text</label>

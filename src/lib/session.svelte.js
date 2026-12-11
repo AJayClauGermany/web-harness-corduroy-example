@@ -1,11 +1,6 @@
-import {
-  initialFiles,
-  defaults,
-  makeRequest,
-  attachmentText,
-  defaultModelName,
-} from "./workbench.js";
+import { initialFiles, makeRequest, attachmentText, defaultModelName } from "./workbench.js";
 import { agentFilename, readAgentFile, setAgentScalar, setAgentModel } from "./agent-file.js";
+import { logHeader, journalLine, nativeJournalCommit } from "./session-journal.js";
 import initialAgentFile from "./corduroy.toml?raw";
 import { BrowserProvider } from "./provider.js";
 import { inspectLocalModel } from "./local-model.js";
@@ -37,23 +32,25 @@ export class Session {
   selectedName = $state("README.md");
   file = $derived(this.files.find((file) => file.name === this.selectedName) ?? this.files[0]);
   fileName = $derived(this.file?.name ?? "");
-  workbench = $state({
-    attachFile: defaults.attachFile,
-    requireToken: defaults.requireToken,
-    planBeforeActing: defaults.planBeforeActing,
-  });
-  settings = $derived({ ...this.agent, ...this.workbench });
+  settings = $derived(this.agent);
+  journal = $state({ name: "", text: logHeader });
+  epoch = Date.now();
+  journalTime = this.epoch;
   messages = $state([]);
   draft = $state("");
   events = $state([]);
   logRows = $state([]);
   showStreamedText = $state(true);
   token = $state("");
-  runtime = $state("auto");
+  runtime = $derived(this.agent.runtime);
   device = $state("");
   localModel = $state.raw(null);
   modelName = $derived(this.localModel?.name ?? defaultModelName);
-  variant = $state.raw(null);
+  variant = $derived(
+    this.localModel?.variants.find((item) => item.dtype === this.agent.weightVariant) ??
+      this.localModel?.variants[0] ??
+      null,
+  );
   importError = $state("");
   provider;
   modelState = $state("Unloaded");
@@ -75,20 +72,40 @@ export class Session {
     this.provider = previous?.provider ?? new BrowserProvider();
     if (previous) {
       this.localModel = previous.localModel;
-      this.variant = previous.variant;
-      this.runtime = previous.runtime;
       this.device = previous.device;
       this.modelState = previous.modelState;
     }
     this.agentFile.text = setAgentModel(initialAgentFile, defaultModelName, this.modelName);
-    this.files.push(this.agentFile);
-    this.workspace = new Workspace(this.files, undefined, {
-      file: this.agentFile,
-      apply: (text) => {
-        readAgentFile(text, this.modelName);
-        this.agentFile.text = text;
-        this.record("config", "config.update", "Applied the edited corduroy.toml.");
+    if (previous) {
+      this.agentFile.text = setAgentScalar(
+        this.agentFile.text,
+        ["workbench", "runtime"],
+        previous.runtime,
+      );
+      if (previous.agent.weightVariant !== undefined)
+        this.agentFile.text = setAgentScalar(
+          this.agentFile.text,
+          ["workbench", "weight_variant"],
+          previous.agent.weightVariant,
+        );
+    }
+    this.journal.name = this.agent.logFilename;
+    this.files.push(this.agentFile, this.journal);
+    this.workspace = new Workspace(
+      this.files,
+      undefined,
+      {
+        file: this.agentFile,
+        apply: (text) => this.applyConfig(text),
       },
+      this.journal,
+    );
+    this.record("harness", "process/start", "Opened the browser event journal.", {
+      payload: JSON.stringify({
+        program: "corduroy-workbench",
+        version: "0.1.0",
+        platform: "browser/wasm",
+      }),
     });
     this.record("harness", "session.open", "Opened a new in-memory session.");
     this.record(
@@ -100,17 +117,39 @@ export class Session {
     this.record("harness", "harness.ready", "Waiting for a chat message.");
   }
   record(source, name, detail, extra = {}) {
-    this.events.push({
+    const event = {
       id: this.events.length + 1,
       time: performance.now() - this.start,
       source,
       name,
       detail,
       ...extra,
-    });
-    const event = this.events.at(-1);
+    };
+    this.journalTime = Math.max(this.journalTime, this.epoch + Math.floor(event.time));
+    this.journal.text += journalLine(event, this.sessionId, this.journalTime);
+    this.showEvent(event);
+  }
+  recordNative(batch, ids) {
+    if (!batch.length) return;
+    this.journalTime = Math.max(this.journalTime, batch[0].time);
+    const commit = nativeJournalCommit(batch, ids, this.events.length + 1, this.journalTime);
+    this.journal.text += JSON.stringify(commit) + "\n";
+    for (const [index, event] of commit.entries()) {
+      this.showEvent({
+        id: event.id,
+        time: event.time - this.epoch,
+        source: "harness",
+        name: event.topic,
+        detail: "Corduroy event from " + event.source + ".",
+        payload: batch[index].payload,
+        stage: 2,
+      });
+    }
+  }
+  showEvent(event) {
+    this.events.push(event);
     const last = this.logRows.at(-1);
-    if (name === "stream.delta" && last?.event.name === name) {
+    if (event.name === "stream.delta" && last?.event.name === event.name) {
       last.count++;
     } else {
       this.logRows.push({ event, count: 1, expanded: false });
@@ -125,22 +164,40 @@ export class Session {
     this.selectedName = file.name;
     this.record("viewer", "file.open", "Opened /workspace/" + file.name);
   }
-  changeSetting(key, value) {
-    if (Object.hasOwn(this.workbench, key)) this.workbench[key] = value;
-    else {
-      const text = setAgentScalar(
-        this.agentFile.text,
-        key === "maxTokens" ? "max_tokens" : key,
-        value,
-      );
-      readAgentFile(text, this.modelName);
-      this.agentFile.text = text;
+  applyConfig(text, detail = "Applied the edited corduroy.toml.") {
+    if (text === this.agentFile.text) return;
+    if (text.length > 65536) throw new Error("The agent file is limited to 64 Ki characters.");
+    const next = readAgentFile(text, [this.modelName, defaultModelName]);
+    const nextModel = next.document.model === this.modelName ? this.localModel : null;
+    const variants = nextModel?.variants.map((item) => item.dtype) ?? ["q4"];
+    if (next.weightVariant !== undefined && !variants.includes(next.weightVariant))
+      throw new Error("Choose an available weight variant: " + variants.join(", "));
+    this.workspace.checkJournalPath(next.logFilename);
+    const selectedJournal = this.selectedName === this.journal.name;
+    if (
+      nextModel !== this.localModel ||
+      next.runtime !== this.runtime ||
+      (next.weightVariant ?? variants[0]) !== (this.variant?.dtype ?? variants[0])
+    )
+      this.unloadModel();
+    this.localModel = nextModel;
+    this.agentFile.text = text;
+    this.journal.name = next.logFilename;
+    if (selectedJournal) this.selectedName = this.journal.name;
+    this.record("config", "config.update", detail);
+  }
+
+  changeSetting(path, value) {
+    let text = this.agentFile.text;
+    if (
+      path.length === 1 &&
+      path[0] === "provider" &&
+      !Object.hasOwn(this.agent.document.providers, value)
+    ) {
+      if (!value.trim()) throw new Error("Enter a provider name.");
+      text = setAgentScalar(text, ["providers", value, "kind"], "browser");
     }
-    this.record(
-      "config",
-      "config.update",
-      (key === "maxTokens" ? "max_tokens" : key) + " = " + (value ?? "automatic"),
-    );
+    this.applyConfig(setAgentScalar(text, path, value), "Updated " + path.join(".") + ".");
   }
   async importModel(readEntries) {
     if (this.active) return;
@@ -160,14 +217,18 @@ export class Session {
       this.active = false;
     }
   }
-  selectModel(model, variant = model?.variants[0]) {
+  selectModel(model, variant) {
+    if (this.localModel === model && variant) {
+      this.changeSetting(["workbench", "weight_variant"], variant.dtype);
+      return;
+    }
     const name = model?.name ?? defaultModelName;
-    const text = setAgentModel(this.agentFile.text, this.modelName, name);
+    let text = setAgentModel(this.agentFile.text, this.modelName, name);
+    text = setAgentScalar(text, ["workbench", "weight_variant"], variant?.dtype);
     readAgentFile(text, name);
     this.unloadModel();
     this.agentFile.text = text;
     this.localModel = model;
-    this.variant = variant ?? null;
     this.importError = "";
     this.record("model", "model.select", "Selected " + this.modelName + " for this tab.");
   }
@@ -180,13 +241,7 @@ export class Session {
     this.progress = 0;
   }
   changeRuntime(value) {
-    this.unloadModel();
-    this.runtime = value;
-    this.record(
-      "model",
-      "runtime.select",
-      value === "auto" ? "Prefer WebGPU when available." : "Use the browser CPU.",
-    );
+    this.changeSetting(["workbench", "runtime"], value);
   }
   toggleToken() {
     this.token = this.token ? "" : crypto.randomUUID();
@@ -313,6 +368,7 @@ export class Session {
       this.stage = 2;
       this.messages.push({ role: "assistant", content: "" });
       reply = this.messages[this.messages.length - 1];
+      const nativeIds = new Map();
       reply.content = await runHarness(await harnessModule(), request, {
         signal,
         max_turns: this.settings.max_turns,
@@ -321,12 +377,7 @@ export class Session {
         model: this.modelName,
         modelType: this.localModel?.architecture,
         execute: (call) => this.workspace.execute(call, signal),
-        onEvent: ({ topic, payload }) => {
-          this.record("harness", topic, "Corduroy workspace tool event.", {
-            stage: 2,
-            payload,
-          });
-        },
+        onCommit: (batch) => this.recordNative(batch, nativeIds),
         generate: async (modelRequest, modelSignal) => {
           this.stage = 2;
           await this.prepare(modelSignal);

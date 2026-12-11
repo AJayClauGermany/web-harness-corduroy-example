@@ -14,6 +14,7 @@ export async function runHarness(
     generate,
     execute,
     onEvent,
+    onCommit,
     signal,
     modelType,
     model = defaultModelName,
@@ -47,8 +48,14 @@ export async function runHarness(
         );
         if (kind === 0) pending = data;
         else if (kind === 2) outcome = data;
-        else if (kind === 3) onEvent?.(data);
-        else if (kind === 1) tool = data;
+        else if (kind === 3) {
+          onCommit?.(data);
+          // Preserve the workspace tool callback for existing embedders.
+          if (onEvent) {
+            for (const { topic, payload } of data)
+              if (topic.startsWith("tool/")) onEvent({ topic, payload });
+          }
+        } else if (kind === 1) tool = data;
         else throw new Error("Unknown harness callback.");
       },
     },
