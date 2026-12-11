@@ -11,16 +11,17 @@
   let folderInput = $state();
   let filesInput = $state();
   let dragging = $state(false);
-  let turnLimitError = $state("");
-  function setTurnLimit(event) {
+  let configError = $state("");
+  function setNumber(key, event) {
     const input = event.currentTarget;
-    if (!input.validity.valid) {
-      input.value = String(session.settings.max_turns);
-      turnLimitError = "Enter a whole number from 0 to 4,294,967,295.";
-      return;
+    try {
+      if (!input.validity.valid) throw new Error(input.validationMessage);
+      session.changeSetting(key, input.value === "" ? undefined : input.valueAsNumber);
+      configError = "";
+    } catch (error) {
+      configError = error.message;
+      input.value = session.settings[key] ?? "";
     }
-    turnLimitError = "";
-    session.changeSetting("max_turns", input.valueAsNumber);
   }
   function pick(event) {
     const entries = pickedFiles(event.currentTarget.files);
@@ -68,7 +69,7 @@
       ? "Markdown"
       : session.fileName.endsWith(".json")
         ? "JSON"
-        : "Plain text"}<span class="end">{session.file.text.split("\n").length} lines</span>
+        : session.fileName.endsWith(".toml") ? "TOML" : "Plain text"}<span class="end">{session.file.text.split("\n").length} lines</span>
   </div>
   {:else}
     <p class="panel-foot">No files in /workspace.</p>
@@ -171,7 +172,7 @@
         ><i class={"dot " + (session.active ? "purple" : "green")}></i>{session.active
           ? "Running"
           : "Idle"}</span
-      ><span>AGENT LOOP</span>
+      ><button class="small-btn" disabled={session.active} onclick={() => open("agent")}><Icon name="file" size={13} />corduroy.toml</button>
     </div>
     <div class="diagram" aria-label="Input passes through the harness core to output">
       <div class="node"><Icon name="inbox" size={18} /><small>INPUT</small></div>
@@ -222,35 +223,25 @@
           required
           disabled={session.active}
           value={session.settings.max_turns}
-          onchange={setTurnLimit}
+          onchange={(e) => setNumber("max_turns", e)}
         />
       </label>
-      {#if turnLimitError}<div class="error" role="alert">{turnLimitError}</div>{/if}
+
     </fieldset>
     <fieldset>
       <legend>Model provider</legend>
-      <label
-        >Temperature <span
-          ><input
-            aria-label="Temperature"
-            type="range"
-            min="0"
-            max="2"
-            step="0.1"
-            disabled={session.active}
-            value={session.settings.temperature}
-            onchange={(e) => session.changeSetting("temperature", +e.currentTarget.value)}
-          /><output>{session.settings.temperature.toFixed(1)}</output></span
-        ></label
-      >
-      <label
-        >Max tokens per response <select
-          disabled={session.active}
-          value={session.settings.maxTokens}
-          onchange={(e) => session.changeSetting("maxTokens", +e.currentTarget.value)}
-          >{#each [64, 128, 256] as n}<option value={n}>{n}</option>{/each}</select
-        ></label
-      >
+      <label>Temperature
+        <input type="number" min="0" max="2" step="any" placeholder="Model default"
+          disabled={session.active} value={session.settings.temperature ?? ""}
+          onchange={(e) => setNumber("temperature", e)} />
+      </label>
+      <label title="Leave blank to use the model's automatic output budget.">Max tokens per response
+        <input type="number" min="1" max="4294967295" step="1" placeholder="Automatic"
+          disabled={session.active} value={session.settings.maxTokens ?? ""}
+          onchange={(e) => setNumber("maxTokens", e)} />
+      </label>
+      {#if configError}<div class="error" role="alert">{configError}</div>{/if}
+      <button class="small-btn" disabled={session.active} onclick={() => open("agent")}>Edit corduroy.toml</button>
     </fieldset>
     <fieldset>
       <legend>Workbench</legend>

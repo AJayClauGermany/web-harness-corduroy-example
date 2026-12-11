@@ -33,7 +33,7 @@ test("a private planning pass precedes a write and stays out of the tool-result 
             assert.deepEqual(pass.tools, []);
             assert.ok(pass.messages[0].content.includes(files[1].text));
             assert.deepEqual(pass.messages.at(-1), user);
-            assert.equal(pass.max_tokens, 96);
+            assert.equal(pass.max_tokens, undefined);
             return draft + "<|im_end|>";
           }
           if (pass.messages.at(-1).role === "tool") {
@@ -136,7 +136,7 @@ test("tool errors return to the model and repeated calls hit Corduroy's turn lim
     }),
     /turn limit/,
   );
-  assert.equal(requests, 6);
+  assert.equal(requests, defaults.max_turns);
 });
 
 test("Corduroy applies the configured budget to a single run, including its final answer", async () => {
@@ -263,4 +263,52 @@ test("LFM3 tool calls round trip through Corduroy and the selected model's messa
   });
   assert.equal(answer, "Done.");
   assert.equal(files.at(-1).text, "Hi!\nHello!");
+});
+
+test("run output budget counts completed requests and allows their tool results", async () => {
+  let requests = 0;
+  let executions = 0;
+  const options = {
+    signal: new AbortController().signal,
+    generate() {
+      requests++;
+      return { text: wrapped('[read(path="notes.md")]'), outputTokens: 4 };
+    },
+    execute() {
+      executions++;
+      return "notes";
+    },
+  };
+  await assert.rejects(
+    runHarness(module, request, { ...options, max_output_tokens: 0 }),
+    /output limit/,
+  );
+  assert.equal(requests, 0);
+  await assert.rejects(
+    runHarness(module, request, { ...options, max_output_tokens: 5 }),
+    /output limit/,
+  );
+  assert.equal(requests, 2);
+  assert.equal(executions, 2);
+});
+
+test("run time budget stops before generation or aborts a pending provider request", async () => {
+  const options = {
+    signal: new AbortController().signal,
+    generate() {
+      assert.fail("budget expired");
+    },
+  };
+  await assert.rejects(runHarness(module, request, { ...options, max_seconds: 0 }), /time limit/);
+  await assert.rejects(
+    runHarness(module, request, {
+      ...options,
+      max_seconds: 1,
+      generate: (_, signal) =>
+        new Promise((_, reject) =>
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true }),
+        ),
+    }),
+    /time limit/,
+  );
 });

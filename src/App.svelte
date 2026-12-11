@@ -2,6 +2,7 @@
   import { tick } from "svelte";
   import Icon from "./lib/Icon.svelte";
   import Card from "./lib/ui/Card.svelte";
+  import nativeAgentFile from "./lib/reference/ollama-init.toml.txt?raw";
   import HarnessTrace from "./lib/HarnessTrace.svelte";
   import PanelDetails from "./lib/PanelDetails.svelte";
   import PanelContent from "./lib/PanelContent.svelte";
@@ -35,7 +36,10 @@
   async function open(next) {
     if (panels.some((p) => p.id === mode)) returnPanel = mode;
     formError = "";
-    if (next === "edit" || next === "add") {
+    if (next === "agent") {
+      fileName = session.agentFile.name;
+      fileText = session.agentFile.text;
+    } else if (next === "edit" || next === "add") {
       fileName = next === "edit" ? session.file.name : "";
       fileText = next === "edit" ? session.file.text : "";
     }
@@ -73,10 +77,10 @@
       formError = error.message;
       return;
     }
-    session.selectedName = name;
+    if (mode !== "agent") session.selectedName = name;
     session.record(
       "files",
-      mode === "edit" ? "file.write" : "file.create",
+      mode === "add" ? "file.create" : "file.write",
       "Saved /workspace/" + name,
     );
     close();
@@ -183,6 +187,7 @@
           new: "Start a new session",
           add: "Add a file",
           edit: "Edit file",
+          agent: "Edit corduroy.toml",
         }[mode]}</b>
     {#if expanded}
       <div class="panel-navigation" role="group" aria-label="Adjacent panels">
@@ -206,7 +211,14 @@
       <div class="expanded">
         <div class={"expanded-main panel-" + expanded.id}>
           <PanelContent panel={expanded.id} {session} {open} {inspect} />
-          {#if expanded.id === "harness"}<HarnessTrace {session} {inspect} />{/if}
+          {#if expanded.id === "harness"}
+            <section class="agent-documents" aria-label="Agent configuration documents">
+              <details open><summary>Active corduroy.toml</summary><pre>{session.agentFile.text}</pre></details>
+              <details><summary>Native reference · corduroy init ollama</summary><pre>{nativeAgentFile}</pre></details>
+              <a href="https://github.com/AJayClauGermany/corduroy-harness/blob/c716f83786dc124db4046149337daa6e804aa60b/docs/reference/agent-file.md" target="_blank" rel="noreferrer">Agent-file option reference ↗</a>
+            </section>
+            <HarnessTrace {session} {inspect} />
+          {/if}
         </div>
         <PanelDetails panel={expanded.id} {session} {inspect} />
       </div>
@@ -263,7 +275,7 @@
         >
       </div>
     </div>
-  {:else if mode === "edit" || mode === "add"}
+  {:else if mode === "edit" || mode === "add" || mode === "agent"}
     <form
       class="dialog-pad file-form"
       onsubmit={(e) => {
@@ -275,7 +287,7 @@
         >Filename<input
           required
           maxlength="80"
-          readonly={mode === "edit"}
+          readonly={mode !== "add"}
           bind:value={fileName}
           placeholder="example.md"
         /></label

@@ -5,6 +5,8 @@ import {
   attachmentText,
   defaultModelName,
 } from "./workbench.js";
+import { agentFilename, readAgentFile, setAgentScalar, setAgentModel } from "./agent-file.js";
+import initialAgentFile from "./corduroy.toml?raw";
 import { BrowserProvider } from "./provider.js";
 import { inspectLocalModel } from "./local-model.js";
 import { visiblePrefix } from "./model-protocol.js";
@@ -29,11 +31,18 @@ async function harnessModule() {
 
 export class Session {
   files = $state(initialFiles());
-  workspace = new Workspace(this.files);
+  workspace;
+  agentFile = $state({ name: agentFilename, text: "" });
+  agent = $derived(readAgentFile(this.agentFile.text, this.modelName));
   selectedName = $state("README.md");
   file = $derived(this.files.find((file) => file.name === this.selectedName) ?? this.files[0]);
   fileName = $derived(this.file?.name ?? "");
-  settings = $state({ ...defaults });
+  workbench = $state({
+    attachFile: defaults.attachFile,
+    requireToken: defaults.requireToken,
+    planBeforeActing: defaults.planBeforeActing,
+  });
+  settings = $derived({ ...this.agent, ...this.workbench });
   messages = $state([]);
   draft = $state("");
   events = $state([]);
@@ -71,8 +80,22 @@ export class Session {
       this.device = previous.device;
       this.modelState = previous.modelState;
     }
+    this.agentFile.text = setAgentModel(initialAgentFile, defaultModelName, this.modelName);
+    this.files.push(this.agentFile);
+    this.workspace = new Workspace(this.files, undefined, {
+      file: this.agentFile,
+      apply: (text) => {
+        readAgentFile(text, this.modelName);
+        this.agentFile.text = text;
+        this.record("config", "config.update", "Applied the edited corduroy.toml.");
+      },
+    });
     this.record("harness", "session.open", "Opened a new in-memory session.");
-    this.record("files", "fs.mount", "Mounted /workspace with three example files.");
+    this.record(
+      "files",
+      "fs.mount",
+      "Mounted /workspace with corduroy.toml and three example files.",
+    );
     this.record("config", "config.load", "Applied the initial generation and context settings.");
     this.record("harness", "harness.ready", "Waiting for a chat message.");
   }
@@ -103,8 +126,21 @@ export class Session {
     this.record("viewer", "file.open", "Opened /workspace/" + file.name);
   }
   changeSetting(key, value) {
-    this.settings[key] = value;
-    this.record("config", "config.update", key + " = " + value);
+    if (Object.hasOwn(this.workbench, key)) this.workbench[key] = value;
+    else {
+      const text = setAgentScalar(
+        this.agentFile.text,
+        key === "maxTokens" ? "max_tokens" : key,
+        value,
+      );
+      readAgentFile(text, this.modelName);
+      this.agentFile.text = text;
+    }
+    this.record(
+      "config",
+      "config.update",
+      (key === "maxTokens" ? "max_tokens" : key) + " = " + (value ?? "automatic"),
+    );
   }
   async importModel(readEntries) {
     if (this.active) return;
@@ -125,7 +161,11 @@ export class Session {
     }
   }
   selectModel(model, variant = model?.variants[0]) {
+    const name = model?.name ?? defaultModelName;
+    const text = setAgentModel(this.agentFile.text, this.modelName, name);
+    readAgentFile(text, name);
     this.unloadModel();
+    this.agentFile.text = text;
     this.localModel = model;
     this.variant = variant ?? null;
     this.importError = "";
@@ -276,6 +316,8 @@ export class Session {
       reply.content = await runHarness(await harnessModule(), request, {
         signal,
         max_turns: this.settings.max_turns,
+        max_seconds: this.settings.max_seconds,
+        max_output_tokens: this.settings.max_output_tokens,
         model: this.modelName,
         modelType: this.localModel?.architecture,
         execute: (call) => this.workspace.execute(call, signal),
@@ -285,9 +327,9 @@ export class Session {
             payload,
           });
         },
-        generate: async (modelRequest) => {
+        generate: async (modelRequest, modelSignal) => {
           this.stage = 2;
-          await this.prepare(signal);
+          await this.prepare(modelSignal);
           this.record("harness", "request.send", "Corduroy called the browser model.", {
             stage: 2,
             payload: JSON.stringify(modelRequest, null, 2),
@@ -295,12 +337,13 @@ export class Session {
           reply.content = "";
           let raw = "";
           const requestId = this.events.length;
+          let outputTokens = 0;
           const generate = async () => {
             let pass;
             try {
-              return await this.provider.request(
+              const text = await this.provider.request(
                 { type: "generate", request: modelRequest },
-                signal,
+                modelSignal,
                 (event) => {
                   if (event.type === "model.input") {
                     this.passes.push({
@@ -314,6 +357,7 @@ export class Session {
                     return;
                   }
                   if (event.type === "model.output" && pass) {
+                    outputTokens += event.outputTokens;
                     pass.outputTokens = event.outputTokens;
                     pass.status = "Complete";
                     this.record("model", "model.usage", pass.phase + " pass completed.", {
@@ -341,16 +385,23 @@ export class Session {
                   this.record("model", "stream.delta", event.text, { stage: 3 });
                 },
               );
+              return { text, outputTokens };
             } catch (error) {
               if (pass && pass.status === "Generating")
-                pass.status = signal.aborted ? "Stopped" : "Failed";
+                pass.status = modelSignal.aborted ? "Stopped" : "Failed";
               throw error;
             }
           };
           try {
             return await generate();
           } catch (error) {
-            if (signal.aborted || this.runtime !== "auto" || this.device !== "webgpu") throw error;
+            if (
+              error.code === "context_full" ||
+              modelSignal.aborted ||
+              this.runtime !== "auto" ||
+              this.device !== "webgpu"
+            )
+              throw error;
             this.record("model", "runtime.fallback", "WebGPU generation failed. Retrying on CPU.", {
               stage: 2,
               payload: error.message,
@@ -359,7 +410,7 @@ export class Session {
             this.device = "";
             raw = "";
             reply.content = "";
-            await this.prepare(signal, "wasm");
+            await this.prepare(modelSignal, "wasm");
             return generate();
           }
         },

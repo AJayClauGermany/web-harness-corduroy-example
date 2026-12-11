@@ -1,0 +1,184 @@
+# A corduroy agent. Everything it can do is listed here; edit to change it.
+# Strings may use {workspace}, {data} (the .corduroy directory) and {home}.
+
+system = """
+You are a careful coding agent working in {workspace}. Read before you change anything, \
+keep changes small, and say what you did."""
+provider = "main"
+model = "qwen3"
+max_turns = 50
+
+[providers.main]
+kind = "ollama"   # anthropic, openai, ollama, *-compatible, or a provider oi-kit knows
+# max_tokens = 16000   # the most one answer may take; by default, the model's own limit
+# thinking = "medium"  # off, low, medium, high or max, for a model that can think
+
+[kernels.shell]
+kind = "shell"      # a persistent shell in {workspace}: shell (sh) or powershell
+
+# The agent's page in a browser, served on this machine while corduroy runs: what the agent
+# does as it does it, Allow and Refuse for what a gate asks, a box to type a prompt in and
+# a button that stops a run. Take the # off the two lines below to turn it on. corduroy
+# then says the address when it starts: a new one each time, which lets in whoever has it.
+# A third line, port = 4747, keeps the port the same.
+# [extensions.page]
+# kind = "page"
+
+# For a model that loses its way, a small one most of all: a reply that says nothing is
+# asked for once more, and a tool call made three times in a row with the same result is
+# not run a fourth time. Take the # off the two lines below to turn it on; a third line,
+# repeats = 5, lets a call be repeated more often.
+# [extensions.nudges]
+# kind = "nudges"
+
+# read, write, edit and bash, within the workspace. The agent file and the log are out of
+# reach whatever this says.
+[[plugins]]
+name = "pi-tools"
+path = "pi_tools.wasm"
+config = { kernel = "shell" }
+[plugins.grants]
+fs-read = ["{workspace}", "{workspace}/*"]
+fs-write = { allow = ["{workspace}", "{workspace}/*"], deny = ["{workspace}/.git/*"] }
+kernel = "shell"
+
+# bash from another add-on, in pi-tools' place: each command goes through rtk, which
+# shortens what it prints before the model reads it (it has to be installed; a call says so
+# when it is not). A tool's name belongs to one add-on, and `replaces` says this one takes
+# bash over: it is let to only because its bash takes what pi-tools' takes. To turn it on,
+# take the # off these lines.
+# [[plugins]]
+# name = "lean-shell"
+# path = "lean_shell.wasm"
+# replaces = ["bash"]
+# config = { kernel = "shell" }
+# grants = { kernel = "shell" }
+
+# grep and find: searching the workspace without a command. They only look, so the approval
+# gate below does not ask about them as it does about a grep run in the shell.
+[[plugins]]
+name = "search"
+path = "search.wasm"
+grants = { fs-read = ["{workspace}", "{workspace}/*"] }
+
+# web_fetch: a page on the web, as text. It may ask any host, and the approval gate asks you
+# about each fetch, since an address is something sent out. To stop the asking, add
+# "web_fetch" to approval's allow list; to keep it to some hosts, name them here in place
+# of "*" (http = ["docs.rs", "github.com"]).
+[[plugins]]
+name = "fetch"
+path = "fetch.wasm"
+grants = { http = "*" }
+
+# Procedures the agent saves for itself.
+[[plugins]]
+name = "skills"
+path = "skills.wasm"
+config = { dir = "{data}/skills" }
+[plugins.grants]
+fs-read = ["{data}/skills", "{data}/skills/*"]
+fs-write = ["{data}/skills", "{data}/skills/*"]
+events = "skills/*"
+
+# Asks you before any tool that changes something: auto, smart, approve or chat. Tools that
+# only change the agent's own notes are allowed.
+[[plugins]]
+name = "approval"
+path = "approval.wasm"
+config = { mode = "smart", allow = ["todo_write", "memory_save", "skill_manage", "delegate"] }
+
+# Asks you about destructive commands and credentials in a call, stops a model repeating
+# itself, and warns it when a tool's output tries to give it instructions.
+[[plugins]]
+name = "inspect"
+path = "inspect.wasm"
+
+# AGENTS.md, .goosehints and CLAUDE.md in the workspace, in the system prompt.
+[[plugins]]
+name = "hints"
+path = "hints.wasm"
+config = { files = ["{workspace}/AGENTS.md", "{workspace}/.goosehints", "{workspace}/CLAUDE.md"] }
+grants = { fs-read = ["{workspace}/AGENTS.md", "{workspace}/.goosehints", "{workspace}/CLAUDE.md"] }
+
+# Today's date in the system prompt, which a model otherwise takes from its training. It is
+# the date in UTC unless you say how far your clock is from it:
+# config = { utc_offset = "+01:00" }.
+[[plugins]]
+name = "today"
+path = "today.wasm"
+grants = { clock = "wall" }
+
+# A todo list for each session, kept across turns and restarts.
+[[plugins]]
+name = "todo"
+path = "todo.wasm"
+grants = { state = "*", session = "*" }
+
+# Memories by category, as Markdown files you can read and edit.
+[[plugins]]
+name = "memory"
+path = "memory.wasm"
+config = { dir = "{data}/memory" }
+grants = { fs-read = ["{data}/memory", "{data}/memory/*"], fs-write = ["{data}/memory", "{data}/memory/*"] }
+
+# Search earlier sessions in the log.
+[[plugins]]
+name = "recall"
+path = "recall.wasm"
+grants = { log-read = ["*:message", "*:session/start"] }
+
+# Files read and summarized by a model of its own. An add-on names a model as
+# <provider>/<model>, and its llm grant says which models it may ask.
+[[plugins]]
+name = "summarize"
+path = "summarize.wasm"
+config = { model = "main/qwen3" }
+grants = { fs-read = ["{workspace}", "{workspace}/*"], llm = "main/qwen3" }
+
+# The same model, with fresh eyes, reviews the changes in the workspace (git diff and new files) and says
+# what is wrong, for the agent to fix before it reports the work done. To have another model
+# review, name it here and in the llm grant, as <provider>/<model>.
+[[plugins]]
+name = "review"
+path = "review.wasm"
+config = { model = "main/qwen3", kernel = "shell", dir = "{workspace}" }
+grants = { fs-read = ["{workspace}", "{workspace}/*"], kernel = "shell", llm = "main/qwen3" }
+
+# Hands a task to a sub-agent with the same tools and its own conversation, and waits for
+# its answer. The sub-agent's own tool calls pass the same gates.
+[[plugins]]
+name = "subagents"
+path = "subagents.wasm"
+grants = { service = "sessions" }
+
+# Condenses the start of a long conversation into a summary once a request passes three
+# quarters of what the model holds (100000 tokens if the model does not say; set max_tokens
+# to choose). The messages stay in the log.
+[[plugins]]
+name = "compact"
+path = "compact.wasm"
+config = { model = "main/qwen3" }
+grants = { llm = "main/qwen3" }
+
+# The log as a page, written as files: open {data}/viewer/index.html in a browser to see
+# each session's conversation, tool calls, timings, tokens and what went wrong, following a
+# run as it goes. It shows and cannot be answered on: for that, turn on the page above. The
+# directory holds a copy of the log, so set enabled = false if nothing should hold one.
+[[plugins]]
+name = "viewer"
+path = "viewer.wasm"
+config = { dir = "{data}/viewer" }
+[plugins.grants]
+log-read = "*"
+fs-read = ["{data}/viewer", "{data}/viewer/*"]
+fs-write = ["{data}/viewer", "{data}/viewer/*"]
+log = "*"
+
+# Lets the model load more plugins from the plugin directory, never granting more than this
+# entry holds. Off by default.
+[[plugins]]
+name = "plugin-manager"
+path = "plugin_manager.wasm"
+enabled = false
+config = { dirs = ["{data}/plugins"] }
+grants = { fs-read = ["{data}/plugins", "{data}/plugins/*"], plugins = "*", state = "*", session = "*" }

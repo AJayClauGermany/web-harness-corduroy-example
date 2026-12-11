@@ -18,8 +18,12 @@ export async function runHarness(
     modelType,
     model = defaultModelName,
     max_turns = defaults.max_turns,
+    max_seconds,
+    max_output_tokens,
   },
 ) {
+  const deadline = max_seconds === undefined ? Infinity : performance.now() + max_seconds * 1000;
+  let written = 0;
   const history = request.messages.slice(1, -1);
   let input = encode({
     model,
@@ -83,16 +87,48 @@ export async function runHarness(
       }
       return { role, content: callStart + JSON.stringify(calls) + callEnd + content };
     });
-    const raw = await generate({
+    if (max_output_tokens !== undefined && written >= max_output_tokens)
+      throw new Error("Run output limit reached (" + max_output_tokens + " tokens).");
+    const modelRequest = {
       ...request,
       model: requestedModel,
       messages: [{ role: "system", content: system }, ...history, ...formatted],
       tools,
-    });
+    };
+    // A deadline interrupts a pending provider call. A tool already in
+    // progress completes before the next request checks either run budget.
+    const result = await generateBeforeDeadline(generate, modelRequest, signal, deadline);
     signal.throwIfAborted();
-    const reply = parseCompletion(raw, modelType);
+    if (max_output_tokens !== undefined) {
+      if (!Number.isSafeInteger(result.outputTokens) || result.outputTokens < 0)
+        throw new Error("The provider must report output token usage for max_output_tokens.");
+      written += result.outputTokens;
+    }
+    const reply = parseCompletion(typeof result === "string" ? result : result.text, modelType);
     for (const call of reply.calls) call.id = String(++callId);
     input = encode(reply);
     wasm.exports.supply_reply();
+  }
+}
+
+async function generateBeforeDeadline(generate, request, signal, deadline) {
+  if (deadline === Infinity) return generate(request, signal);
+  const timeout = new AbortController();
+  let timer;
+  const check = () => {
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) timeout.abort(new Error("Run time limit reached."));
+    else timer = setTimeout(check, Math.min(Math.ceil(remaining), 2147483647));
+  };
+  check();
+  try {
+    const modelSignal = AbortSignal.any([signal, timeout.signal]);
+    modelSignal.throwIfAborted();
+    const result = await generate(request, modelSignal);
+    modelSignal.throwIfAborted();
+    if (performance.now() >= deadline) throw new Error("Run time limit reached.");
+    return result;
+  } finally {
+    clearTimeout(timer);
   }
 }

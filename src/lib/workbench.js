@@ -1,5 +1,7 @@
 import { callStart, callEnd } from "./model-protocol.js";
 
+import { defaultModelName, defaultSystem, initialTurns } from "./agent-file.js";
+export { defaultModelName };
 export const panels = [
   { id: "viewer", name: "File viewer", icon: "file", color: "blue" },
   { id: "chat", name: "Chat interface", icon: "chat", color: "peach" },
@@ -43,11 +45,11 @@ export function initialFiles() {
     },
   ];
 }
-export const defaultModelName = "LFM2.5-350M";
 export const defaults = {
-  max_turns: 6,
+  system: defaultSystem,
+  max_turns: initialTurns,
   temperature: 0.1,
-  maxTokens: 128,
+  maxTokens: undefined,
   attachFile: true,
   requireToken: false,
   planBeforeActing: false,
@@ -65,7 +67,8 @@ export function makeRequest(messages, file, settings, modelType) {
       ? "\nSelected workspace file: " + file.name + "\n" + attachmentText(file, settings)
       : "";
   const prompt =
-    "You are the local assistant in the Corduroy workbench. Use tools to carry out requests in /workspace. " +
+    (settings.system || "").replaceAll("{workspace}", "/workspace") +
+    " " +
     (modelType === "lfm3"
       ? "To list files, use the bash tool with the command ls. "
       : `To list files, call ${callStart}[bash(command="ls")]${callEnd}. `) +
@@ -88,7 +91,9 @@ export function makeRequest(messages, file, settings, modelType) {
     ],
     temperature: settings.temperature,
     max_tokens: settings.maxTokens,
-    stream: true,
+    context_tokens: settings.context_tokens,
+    output_tokens: settings.output_tokens,
+    stream: settings.streaming ?? true,
   };
 }
 

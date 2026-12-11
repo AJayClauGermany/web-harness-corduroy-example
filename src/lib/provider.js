@@ -17,7 +17,7 @@ export class BrowserProvider {
         signal.removeEventListener("abort", stop);
         worker.onmessage = worker.onerror = worker.onmessageerror = null;
         if (error) {
-          this.dispose();
+          if (error.code !== "context_full") this.dispose();
           reject(error);
         } else resolve(value);
       };
@@ -27,7 +27,8 @@ export class BrowserProvider {
       worker.onmessageerror = () => finish(new Error("Could not read the browser model response."));
       worker.onmessage = ({ data }) => {
         if (data.type === "done") finish(null, data.value);
-        else if (data.type === "error") finish(new Error(data.message));
+        else if (data.type === "error")
+          finish(Object.assign(new Error(data.message), { code: data.code }));
         else onEvent(data);
       };
       try {

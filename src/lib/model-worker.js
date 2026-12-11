@@ -1,3 +1,4 @@
+import { outputBudget } from "./output-budget.js";
 import { generateWithPlanning } from "./model-planning.js";
 import { mountLocalModel } from "./local-model.js";
 
@@ -62,7 +63,8 @@ async function load({ preference, local }) {
   return device;
 }
 
-async function generate({ messages, tools, temperature, max_tokens }, stream) {
+async function generate(request, action) {
+  const { messages, tools, temperature } = request;
   const inputs = tokenizer.apply_chat_template(messages, {
     tools,
     ...(model.config.model_type === "lfm3" && { enable_thinking: false }),
@@ -71,27 +73,29 @@ async function generate({ messages, tools, temperature, max_tokens }, stream) {
     return_dict: true,
   });
   const inputTokens = inputs.input_ids.dims[1];
+  const { contextWindow, outputLimit } = outputBudget(request, model, inputTokens, !action);
   self.postMessage({
     type: "model.input",
-    phase: stream ? "Action" : "Planning",
+    phase: action ? "Action" : "Planning",
     inputTokens,
-    outputLimit: max_tokens,
+    outputLimit,
     messageCount: messages.length,
     toolCount: tools.length,
-    contextWindow: model.config?.max_position_embeddings,
+    contextWindow,
   });
-  const streamer = stream
-    ? new runtime.TextStreamer(tokenizer, {
-        skip_prompt: true,
-        skip_special_tokens: false,
-        callback_function: (text) => self.postMessage({ type: "delta", text }),
-      })
-    : undefined;
+  const streamer =
+    action && request.stream !== false
+      ? new runtime.TextStreamer(tokenizer, {
+          skip_prompt: true,
+          skip_special_tokens: false,
+          callback_function: (text) => self.postMessage({ type: "delta", text }),
+        })
+      : undefined;
   const output = await model.generate({
     ...inputs,
     streamer,
-    max_new_tokens: max_tokens,
-    do_sample: temperature > 0,
+    max_new_tokens: outputLimit,
+    ...(temperature !== undefined && { do_sample: temperature > 0 }),
     ...(temperature > 0 && { temperature, top_k: 50 }),
     repetition_penalty: 1.05,
   });
@@ -110,6 +114,7 @@ self.onmessage = async ({ data }) => {
   } catch (cause) {
     self.postMessage({
       type: "error",
+      code: cause?.code,
       message: cause?.message || String(cause),
     });
   }

@@ -11,6 +11,9 @@
     "fix": "vp fmt && vp lint --fix",
     "test": "node --test tests/*.test.js"
   },
+  "dependencies": {
+    "smol-toml": "1.6.1"
+  },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.0.0",
     "svelte": "^5.17.3",

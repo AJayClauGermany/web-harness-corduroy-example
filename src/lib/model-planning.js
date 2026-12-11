@@ -10,10 +10,11 @@ export async function generateWithPlanning(request, generate, report) {
   report("plan.start");
   const draft = await generate(
     {
+      ...request,
       messages: [{ role: "system", content: planningPrompt }, ...messages.slice(1)],
       tools: [],
       temperature: 0,
-      max_tokens: Math.min(96, request.max_tokens),
+      max_tokens: request.max_tokens === undefined ? undefined : Math.min(96, request.max_tokens),
     },
     false,
   );

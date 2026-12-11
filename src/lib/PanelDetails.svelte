@@ -99,7 +99,7 @@
     ])}
     {@render facts("Next model turn", [
       ["Selected attachment", session.settings.attachFile && selected ? selected.name : "None"],
-      ["Output limit per pass", session.settings.maxTokens + " tokens"],
+      ["Output limit per pass", session.settings.maxTokens ? session.settings.maxTokens + " tokens" : "Automatic"],
       ["Planning", session.settings.planBeforeActing ? "Enabled" : "Disabled"],
     ])}
     {#if session.messages.length}
@@ -158,8 +158,8 @@
     {/if}
     {@render facts("Execution", [
       ["Backend", session.device === "wasm" ? "CPU · WebAssembly" : session.device === "webgpu" ? "WebGPU" : "Awaiting load"],
-      ["Generation", session.settings.temperature === 0 ? "Greedy" : "Sampling"],
-      ["Output limit per action", session.settings.maxTokens + " tokens"],
+      ["Generation", session.settings.temperature === undefined ? "Model default" : session.settings.temperature === 0 ? "Greedy" : "Sampling"],
+      ["Output limit per action", session.settings.maxTokens ? session.settings.maxTokens + " tokens" : "Automatic"],
     ])}
     {#if session.passes.length}
       {@const pass = session.passes.at(-1)}

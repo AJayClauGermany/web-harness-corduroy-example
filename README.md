@@ -20,11 +20,21 @@ hf download onnx-community/LFM3-1.7B-ONNX \
 
 Leave **Runtime** on **Auto** to try WebGPU. Device memory and backend support determine which variants can run. Temperature, output tokens and optional planning use the existing **Configuration** controls. The workbench understands the LFM2 and LFM3 tool-call formats.
 
-## Configure the turn limit
+## Configure the harness
 
-**Configuration → Max model turns per run** sets Corduroy’s `max_turns` for each chat message. The workbench starts at **6**. Enter a larger whole number for longer tasks. A value of **0** stops the run before the first model request. A request can produce several tool calls. Asking the model again with their results uses one more turn.
+Every session starts with `/workspace/corduroy.toml`. Expand **Corduroy harness** to read the active document alongside the file produced by `corduroy init ollama` at the embedded harness revision. Edit the active file from that panel or the **File viewer**. The **Configuration** controls edit the same settings. A valid save applies to the next run. **Local model** updates the model name in the file, and **New session** restores the initial configuration for the selected model. [Browser agent file](src/lib/corduroy.toml) · [Upstream agent-file reference](https://github.com/AJayClauGermany/corduroy-harness/blob/c716f83786dc124db4046149337daa6e804aa60b/docs/reference/agent-file.md)
 
-The WebAssembly bridge applies the value with `Harness::with_max_turns` and passes the selected model name to `Harness::with_model`. **Temperature** and **Max tokens per response** are browser-provider settings corresponding to `temperature` and `max_tokens`. Planning, file attachment, and the session token are workbench features. The optional planning pass runs inside the first provider request and shares that harness turn.
+| Agent-file setting                  | Browser behavior                                                                                                                                                                                                                         |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `system`, `provider`, `model`       | Sets the system prompt prefix, selects the named provider table, and identifies the selected ONNX model. The browser provider uses `kind = "browser"`. The system prefix can use `{workspace}` for `/workspace`.                         |
+| `max_turns`                         | The initialized file sets 50 model requests per chat message, matching native init. Omitting the key uses Corduroy’s default of 25. Zero stops before the first request.                                                                 |
+| `max_seconds`, `max_output_tokens`  | Optional time and total generated-token budgets per run. The browser checks both before each model request. A deadline also cancels a pending request. Tools from a completed response finish before the next request checks the budget. |
+| `[providers.main]`                  | `temperature`, `streaming` and `max_tokens` control local generation. The initialized temperature is 0.1. Omitting it uses the model’s sampling settings.                                                                                |
+| `[providers.main.models."<model>"]` | `context_tokens` and `output_tokens` supply model-specific budgets. The loaded model’s physical context bounds generation.                                                                                                               |
+
+**Max tokens per response** accepts a positive whole number. Clear it for **Automatic**. For example, a local model with a 32,768-token context and no declared output limit gets an 8,192-token response budget. An explicit `max_tokens` takes priority, followed by the model entry’s `output_tokens`, then the loaded model’s `max_new_tokens`. When none is set, the browser uses a quarter of the context with a 1,024-token floor, or 4,096 if the context is unknown. Each pass fits its output into the space left after tokenizing the messages and tools. **Corduroy harness → Model calls** shows that effective budget.
+
+The active file lists native-only options as commented examples, including HTTP providers, kernels, secrets, MCP servers, extensions, add-ons, grants and experimental settings. Activating an unsupported key produces a validation error. The browser supplies its own in-memory shell and tools. File attachment, the optional planning pass, and the session-token check belong to the workbench. A valid manual shell edit also updates the configuration. Model tool calls cannot change the active agent file.
 
 ## Trace a tool call
 

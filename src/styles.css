@@ -1227,3 +1227,24 @@ dialog.panel-dialog[open] {
   font: 11px var(--mono);
   color: var(--muted);
 }
+
+.agent-documents {
+  padding: 16px;
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
+  font: 12px/1.5 var(--mono);
+}
+.agent-documents summary {
+  cursor: pointer;
+  padding: 6px 0;
+  font-weight: 600;
+}
+.agent-documents pre {
+  max-height: 22rem;
+  overflow: auto;
+  margin: 6px 0 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
