@@ -74,6 +74,12 @@ Use Node.js 24 and pnpm 10.16.0. Run `pnpm install` followed by `pnpm dev` for d
 - `src/lib/model-worker.js` uses Transformers.js 4.0.0 for the default and 4.3.2 for local ONNX imports in a dedicated worker. `src/lib/model-protocol.js` decodes tool calls as data.
 - `pnpm test` exercises the compiled WASM with a scripted provider, including tool dispatch, follow-up requests, cancellation and turn limits. The Just Bash integration test uses a locally installed `just-bash/browser` or a browser module supplied via `JUST_BASH_MODULE`. `pnpm check` runs the repository's format, lint and Svelte checks.
 
+### Publish to GitHub Pages
+
+In the repository, select **Settings → Pages → Build and deployment → Source → GitHub Actions**. Each push to `main` then runs the checks, tests, and production build. After they pass, the workflow publishes `dist/` to Pages. Open the deployment link in the workflow run to visit the workbench. [Publishing workflow](.github/workflows/pages.yml) · [GitHub Pages setup](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
+
+Commit source and dependency lockfile changes to Git. The build generates the site from those inputs and the checked-in `src/lib/wasm/corduroy.wasm`. If you change the Rust harness, rebuild and commit that binary alongside the source changes using the steps below. The published HTML includes the Svelte interface, model worker, and harness. Visitors download Transformers.js, ONNX Runtime, and the default model on first model use. Just Bash loads on the first shell command.
+
 ### Rebuild the harness
 
 The compiled module is included in `src/lib/wasm/corduroy.wasm`. Rebuilding it requires a sibling checkout named `corduroy-harness` at revision `c716f83786dc124db4046149337daa6e804aa60b` and Rust with the `wasm32-unknown-unknown` target. The shipped module was built with Rust 1.100.0. [Corduroy source at the build revision](https://github.com/AJayClauGermany/corduroy-harness/tree/c716f83786dc124db4046149337daa6e804aa60b)
