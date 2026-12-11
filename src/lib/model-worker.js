@@ -65,18 +65,22 @@ async function load({ preference, local }) {
 
 async function generate(request, action) {
   const { messages, tools, temperature } = request;
-  const inputs = tokenizer.apply_chat_template(messages, {
+  const lfm3 = model.config.model_type === "lfm3";
+  const prompt = tokenizer.apply_chat_template(messages, {
     tools,
-    ...(model.config.model_type === "lfm3" && { enable_thinking: false }),
+    ...(lfm3 && { enable_thinking: action }),
     add_generation_prompt: true,
-    tokenize: true,
-    return_dict: true,
+    tokenize: false,
   });
+  // The streamer skips prompt tokens. Inspect the same rendered prompt we tokenize.
+  const thinkingPrefill = action && lfm3 && prompt.trimEnd().endsWith("<think>");
+  const inputs = tokenizer(prompt, { add_special_tokens: false, return_tensor: true });
   const inputTokens = inputs.input_ids.dims[1];
   const { contextWindow, outputLimit } = outputBudget(request, model, inputTokens, !action);
   self.postMessage({
     type: "model.input",
     phase: action ? "Action" : "Planning",
+    thinkingPrefill,
     inputTokens,
     outputLimit,
     messageCount: messages.length,
@@ -101,7 +105,9 @@ async function generate(request, action) {
   });
   const generated = output.slice(null, [inputTokens, null]);
   self.postMessage({ type: "model.output", outputTokens: output.dims[1] - inputTokens });
-  return tokenizer.batch_decode(generated, { skip_special_tokens: false })[0];
+  const completion = tokenizer.batch_decode(generated, { skip_special_tokens: false })[0];
+  // Restore the assistant prefix for protocol parsing and subsequent tool-turn history.
+  return thinkingPrefill ? "<think>" + completion : completion;
 }
 
 self.onmessage = async ({ data }) => {
@@ -109,7 +115,9 @@ self.onmessage = async ({ data }) => {
     const value =
       data.type === "load"
         ? await load(data)
-        : await generateWithPlanning(data.request, generate, (type) => self.postMessage({ type }));
+        : await generateWithPlanning(data.request, generate, (type, plan) =>
+            self.postMessage({ type, plan }),
+          );
     self.postMessage({ type: "done", value });
   } catch (cause) {
     self.postMessage({

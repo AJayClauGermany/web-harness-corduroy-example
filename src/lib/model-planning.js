@@ -18,11 +18,12 @@ export async function generateWithPlanning(request, generate, report) {
     },
     false,
   );
-  report("plan.complete");
   const text = draft.trimEnd();
   const plan = (text.endsWith(endOfMessage) ? text.slice(0, -endOfMessage.length) : text).trim();
   // A draft containing model control tokens is unusable as plain-text guidance.
-  if (!plan || plan.includes("<|") || plan.includes("<tool_call>")) return generate(request, true);
+  const usable = plan && !plan.includes("<|") && !plan.includes("<tool_call>");
+  report("plan.complete", usable ? plan : undefined);
+  if (!usable) return generate(request, true);
 
   return generate(
     {

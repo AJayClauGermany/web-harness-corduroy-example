@@ -20,6 +20,8 @@ hf download onnx-community/LFM3-1.7B-ONNX \
 
 Leave **Runtime** on **Auto** to try WebGPU. Device memory and backend support determine which variants can run. Temperature, output tokens and optional planning use the existing **Configuration** controls. The workbench understands the LFM2 and LFM3 tool-call formats.
 
+LFM3 replies use native thinking. When the selected chat template ends the assistant prompt with `<think>`, chat shows **Reasoning · Thinking** before generation begins. After `</think>`, ordinary text such as a tool preamble appears in the conversation. The optional **Plan before acting** pass still asks for a short action plan. [LFM3 chat template](https://huggingface.co/LiquidAI/LFM3-1.7B/blob/main/chat_template.jinja)
+
 ## Configure the harness
 
 Every session starts with `/workspace/corduroy.toml`. Expand **Corduroy harness** to read the active document alongside the file produced by `corduroy init ollama` at the embedded harness revision. Open **Configuration** to edit each browser setting with its TOML key, description and default. Change the system prompt, select or create a provider, import a model, set run and model limits, or adjust the browser runtime there. **File viewer** and the harness panel also let you edit the active document. A valid save applies to the next run. **Local model** updates the model name in the file, and **New session** restores the initial configuration for the selected model. [Browser agent file](src/lib/corduroy.toml) · [Upstream agent-file reference](https://github.com/AJayClauGermany/corduroy-harness/blob/c716f83786dc124db4046149337daa6e804aa60b/docs/reference/agent-file.md)
@@ -46,7 +48,9 @@ Change **Configuration → Agent and run limits → Session log path** to move t
 
 ## Trace a tool call
 
-**Configuration → Plan before acting** gives the selected model one extra local pass at the start of a model turn. It drafts up to three steps before the harness enables tool execution. The worker uses a separate budget of up to 96 tokens for this pass. Chat shows the resulting action or answer, and the log records when planning starts and finishes. The option defaults to off. Liquid AI publishes a separate checkpoint for native reasoning. [350M chat template](https://huggingface.co/onnx-community/LFM2.5-350M-ONNX/blob/main/chat_template.jinja) · [Liquid AI Thinking model](https://docs.liquid.ai/lfm/models/lfm25-1.2b-thinking)
+**Configuration → Plan before acting** gives the selected model one extra local pass at the start of a model turn. It drafts up to three steps before the harness enables tool execution. The worker uses a separate budget of up to 96 tokens for this pass. Expand **Action plan** in chat to read the proposed steps once planning finishes. Each turn keeps intermediate replies and tool calls in order. Expand a tool to inspect its input and result. Enable **Debug** in the chat header to reveal context assembly, model loading, model requests, and links to the corresponding session log events. The option defaults to off. Liquid AI publishes a separate checkpoint for native reasoning. [350M chat template](https://huggingface.co/onnx-community/LFM2.5-350M-ONNX/blob/main/chat_template.jinja) · [Liquid AI Thinking model](https://docs.liquid.ai/lfm/models/lfm25-1.2b-thinking)
+
+Chat formats Markdown as replies arrive, including lists, tables, links and fenced code. Expanded reasoning and plans use the same formatting. Tool inputs, results and session log events retain their original text.
 
 Type `!ls -la` in chat to list the example files before loading the model. The first shell command loads Just Bash 3.6.2 from esm.sh and needs an internet connection. Try `!echo hello > hello.txt` followed by `!cat hello.txt`. Direct commands use the same in-memory Bash tool the model calls. Output and errors appear under **Workspace shell** and in **Session log**. These manual checks stay out of model history.
 
