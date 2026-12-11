@@ -42,7 +42,7 @@ The active file lists native-only options as commented examples, including HTTP 
 
 ## Inspect the session journal
 
-Select `.corduroy/log.jsonl` in **File system**, click the path in **Session log**, or enter `!cat .corduroy/log.jsonl` in chat. The journal exists as soon as the session opens. It starts with Corduroy’s version 4 header and a `process/start` event. Each subsequent line is a JSON array containing one commit. The embedded Rust harness writes whole event batches, including messages, tool calls and run outcomes. The journal retains native topics, sources and payloads and maps causal links to session-wide event IDs. Browser events use `workbench/` topics. Grouping or hiding streamed text in the panel affects only the display.
+Select `.corduroy/log.jsonl` in **File system**, click the path in **Session log**, or enter `!cat .corduroy/log.jsonl` in chat. The journal exists as soon as the session opens. It starts with Corduroy’s version 4 header. Each subsequent line is a JSON array containing one commit, as Corduroy’s own store writes it, starting with the harness’s `session/start`. The embedded harness writes whole event batches, including messages, tool calls and run outcomes. The journal is the conversation: each chat turn shows the model the last three chat turns as Corduroy recorded them. Browser events are recorded through the same harness under `workbench/` topics, with the source `plugin:workbench`. Text the model is still writing is shown live and never recorded; the reply is the `message` event.
 
 Change **Configuration → Agent and run limits → Session log path** to move the journal with its complete history. An occupied destination is rejected. The active journal is append-only and stays in this tab’s workspace. **New session** starts a fresh journal. [Upstream event format](https://github.com/AJayClauGermany/corduroy-harness/blob/c716f83786dc124db4046149337daa6e804aa60b/docs/reference/events.md)
 
@@ -56,10 +56,10 @@ Type `!ls -la` in chat to list the example files before loading the model. The f
 
 1. Send `Create greeting.txt containing Hello from Corduroy. Use the write tool.`
 2. Select `greeting.txt` in **File system** to inspect the result. Try `Use bash to count the words in greeting.txt.`
-3. Open **Session log**. Inspect `request.send` to see the tool definitions and messages. Corduroy's `tool/start` and `tool/result` events trace execution. The next model request includes the result.
+3. Open **Session log**. Inspect `workbench/request/send` to see the tool definitions and messages. Corduroy's `tool/start` and `tool/result` events trace execution. The next model request includes the result.
 4. Try **Require session token** in **Configuration** to inspect the workbench's local credential check. **Stop** cancels a download or generation. **New session** resets the workspace.
 
-Expand **Corduroy harness** after a tool call to compare prompt and output token counts across passes in the latest turn. Select **Harness request** on a pass to inspect the messages and tool definitions Corduroy supplied. To keep a trace across a session reset, expand **Session log** and select **Download log (.json)**. The export includes events hidden by the stream filter.
+Expand **Corduroy harness** after a tool call to compare prompt and output token counts across passes in the latest turn. Select **Harness request** on a pass to inspect the messages and tool definitions Corduroy supplied. To keep a trace across a session reset, expand **Session log** and select **Download log (.json)**. The export includes every event.
 
 The browser exposes four tools to Corduroy's standard loop. `read` reads a workspace text file, `write` creates or replaces one, and `edit` replaces a unique literal match. The `bash` tool runs the Just Bash browser interpreter with a session-local virtual filesystem. Commands start in `/workspace`. Try `!find . -name '*.md'` or `!mkdir -p reports && grep -in corduroy *.md > reports/matches.txt`. Shell changes appear in the file viewer, including nested files. The model and session log receive the command’s exit code, stdout and stderr. Shell execution uses Just Bash’s built-in hardened limits. Network commands are disabled. [Just Bash](https://github.com/vercel-labs/just-bash)
 
@@ -69,24 +69,24 @@ Use Node.js 24 and pnpm 10.16.0. Run `pnpm install` followed by `pnpm dev` for d
 
 - `src/lib/session.svelte.js` connects the panels, session settings, event log, and cancellation.
 - `src/lib/HarnessTrace.svelte` displays token counts measured in the model worker. `src/lib/PanelDetails.svelte` contains the expanded panel statistics and log export.
-- `harness-wasm/src/lib.rs` embeds the upstream Rust harness, registers the browser tools and provider, and forwards native event commits to the workspace journal. Each browser tool is a Corduroy errand: the call waits in the journal while the browser does the work, and `Harness::carry_out` brings each result back, records a thrown error as a failed call, and cuts a long result to the tool's budget. Each chat turn gets a fresh WASM instance, the recent chat history, and its configured model-turn, time and output budgets.
-- `src/lib/harness.js` passes model requests and tool results across the WASM boundary. `src/lib/workspace-tools.js` implements the workspace operations.
+- `src/lib/corduroy/` is the harness's own build for a web page, `corduroy-web`: the core and the loop bound to JavaScript as `Agent`. The workbench adds nothing to it in Rust.
+- `src/lib/harness.js` hooks the workbench into that `Agent`: the browser model as its provider, the agent file's run limits as its budgets, and the workspace tools as an extension. Each tool is marked `errand: true`, so the call waits in the journal while the browser does the work, and the agent carries the calls out one at a time and in order, records a thrown error as a failed call, and cuts a long result to the tool's budget. One agent serves the whole session; it is made again over the journal's events when the run limits change. `src/lib/workspace-tools.js` implements the workspace operations.
 - `src/lib/model-worker.js` uses Transformers.js 4.0.0 for the default and 4.3.2 for local ONNX imports in a dedicated worker. `src/lib/model-protocol.js` decodes tool calls as data.
-- `pnpm test` exercises the compiled WASM with a scripted provider, including tool dispatch, follow-up requests, cancellation and turn limits. The Just Bash integration test uses a locally installed `just-bash/browser` or a browser module supplied via `JUST_BASH_MODULE`. `pnpm check` runs the repository's format, lint and Svelte checks.
+- `pnpm test` exercises the compiled harness with a scripted provider, including tool dispatch, follow-up requests, cancellation and turn limits. The Just Bash integration test uses a locally installed `just-bash/browser` or a browser module supplied via `JUST_BASH_MODULE`. `pnpm check` runs the repository's format, lint and Svelte checks.
 
 ### Publish to GitHub Pages
 
 In the repository, select **Settings → Pages → Build and deployment → Source → GitHub Actions**. Each push to `main` then runs the checks, tests, and production build. After they pass, the workflow publishes `dist/` to Pages. Open the deployment link in the workflow run to visit the workbench. [Publishing workflow](.github/workflows/pages.yml) · [GitHub Pages setup](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
 
-Commit source and dependency lockfile changes to Git. The build generates the site from those inputs and the checked-in `src/lib/wasm/corduroy.wasm`. If you change the Rust harness, rebuild and commit that binary alongside the source changes using the steps below. The published HTML includes the Svelte interface, model worker, and harness. Visitors download Transformers.js, ONNX Runtime, and the default model on first model use. Just Bash loads on the first shell command.
+Commit source and dependency lockfile changes to Git. The build generates the site from those inputs and the checked-in `src/lib/corduroy/`. To move to a newer harness, rebuild and commit that directory using the steps below. The published HTML includes the Svelte interface, model worker, and harness. Visitors download Transformers.js, ONNX Runtime, and the default model on first model use. Just Bash loads on the first shell command.
 
 ### Rebuild the harness
 
-The compiled module is included in `src/lib/wasm/corduroy.wasm`. Rebuilding it requires a sibling checkout named `corduroy-harness` at revision `ad300c4178279e9d78efeb991ddbab4175e31e13` and Rust with the `wasm32-unknown-unknown` target. The shipped module was built with Rust 1.100.1. [Corduroy source at the build revision](https://github.com/AJayClauGermany/corduroy-harness/tree/ad300c4178279e9d78efeb991ddbab4175e31e13)
+`src/lib/corduroy/` holds `corduroy-web` as wasm-bindgen bound it, and `REVISION` names the harness commit it was built from (`db6b69a09a7feb9bc603c0e7b0c3d96774c42aee`). Rebuilding it needs a sibling checkout named `corduroy-harness` (or `CORDUROY_HARNESS` naming one), Rust with the `wasm32-unknown-unknown` target, `wasm-bindgen` of the version the harness's `Cargo.lock` holds, and `wasm-opt` (or `npx`, which fetches binaryen). [Corduroy source at the build revision](https://github.com/AJayClauGermany/corduroy-harness/tree/db6b69a09a7feb9bc603c0e7b0c3d96774c42aee) · [corduroy-web](https://github.com/AJayClauGermany/corduroy-harness/blob/db6b69a09a7feb9bc603c0e7b0c3d96774c42aee/web/README.md)
 
 ```sh
-cargo build --manifest-path harness-wasm/Cargo.toml --locked --target wasm32-unknown-unknown --release
-cp harness-wasm/target/wasm32-unknown-unknown/release/corduroy_browser.wasm src/lib/wasm/corduroy.wasm
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
+scripts/corduroy-web.sh
 pnpm test
 pnpm build
 ```

@@ -271,10 +271,6 @@
           onclick={() => (eventId = nextEventId)}>Next →</button
         >
       </div>
-      <label class="event-nav-option">
-        <input type="checkbox" bind:checked={session.inspectStreamDeltas} />
-        Include stream deltas in navigation
-      </label>
     </div>
   {:else if mode === "guide"}
     <div class="dialog-pad guide">

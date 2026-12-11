@@ -17,50 +17,52 @@ export function logFilename(value = defaultLog) {
   return name;
 }
 
-function storedPayload(text) {
-  if (typeof text !== "string") return text;
-  try {
-    const value = JSON.parse(text);
-    // Corduroy's v4 encoding nests JSON only when it round-trips unchanged.
-    if (typeof value !== "string" && JSON.stringify(value) === text) return value;
-  } catch {
-    /* Already a text payload. */
+/**
+ * One commit of Corduroy's event stream as a line of the journal, as its JSONL store writes
+ * it: the commit's events in one array, each payload parsed where it is JSON. The workbench's
+ * own events are among them, recorded by the extension `workbench` as `workbench/...`.
+ */
+export function journalCommit(events) {
+  return JSON.stringify(events) + "\n";
+}
+
+/** The extension the workbench itself is: its prompt, and the events it records. */
+export const WORKBENCH = "workbench";
+
+/**
+ * Record the workbench's own event `name` (`model.load`, say) of the panel `panel` in the
+ * agent's stream, as the extension `workbench`'s: the topic `workbench/model/load`.
+ */
+export function recordWorkbench(agent, panel, name, detail, { stage, payload } = {}) {
+  agent.record("plugin:" + WORKBENCH, [
+    {
+      topic: WORKBENCH + "/" + name.replaceAll(".", "/"),
+      payload: { panel, name, detail, stage, payload },
+    },
+  ]);
+}
+
+/**
+ * A committed event as the session log shows it, numbered `id`, its time from `epoch`: the
+ * workbench's own as it recorded it (`own`), and Corduroy's under its topic.
+ */
+export function logEvent(event, id, epoch) {
+  const time = event.time - epoch;
+  if (event.source === "plugin:" + WORKBENCH) {
+    const { panel, name, detail, stage, payload } = event.payload;
+    return { own: true, shown: { id, time, source: panel, name, detail, stage, payload } };
   }
-  return text;
-}
-
-export function journalLine(event, session, time) {
-  const startup = event.name === "process/start";
-  const payload = storedPayload(event.payload);
-  return (
-    JSON.stringify([
-      {
-        id: event.id,
-        time,
-        session: startup ? null : session,
-        source: "harness",
-        cause: null,
-        topic: startup ? event.name : "workbench/" + event.name.replaceAll(".", "/"),
-        payload: startup
-          ? payload
-          : { panel: event.source, detail: event.detail, stage: event.stage, payload },
-      },
-    ]) + "\n"
-  );
-}
-
-// Each WASM run starts its IDs at one. Translate its causal links into the
-// shared browser stream, including links to earlier events of the same commit.
-export function nativeJournalCommit(batch, ids, firstId, time) {
-  return batch.map((event, index) => {
-    const id = firstId + index;
-    ids.set(event.id, id);
-    return {
-      ...event,
+  return {
+    own: false,
+    shown: {
       id,
       time,
-      cause: ids.get(event.cause) ?? null,
-      payload: storedPayload(event.payload),
-    };
-  });
+      source: "harness",
+      name: event.topic,
+      detail: "Corduroy event from " + event.source + ".",
+      payload:
+        typeof event.payload === "string" ? event.payload : JSON.stringify(event.payload, null, 2),
+      stage: 2,
+    },
+  };
 }

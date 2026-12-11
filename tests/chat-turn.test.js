@@ -2,76 +2,105 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
 import { ChatTurn } from "../src/lib/chat-turn.js";
-import { runHarness } from "../src/lib/harness.js";
-import { nativeJournalCommit } from "../src/lib/session-journal.js";
+import { agentOptions, runTurn, startCorduroy, workbenchAgent } from "../src/lib/harness.js";
+import { logEvent, recordWorkbench } from "../src/lib/session-journal.js";
 import { callStart, callEnd } from "../src/lib/model-protocol.js";
 import { defaults, makeRequest } from "../src/lib/workbench.js";
 
+await startCorduroy(
+  await readFile(new URL("../src/lib/corduroy/corduroy_web_bg.wasm", import.meta.url)),
+);
+const later = () => new Promise((resolve) => setTimeout(resolve, 1));
+
+/**
+ * A turn as the session drives it: the agent's events and its live channel projected onto
+ * `parts`. `generate(request, show, record)` answers each model request; `show(text)` is a
+ * piece the model wrote, shown once the live channel has handed it on.
+ */
+async function drive({ parts, prompt, modelType, generate, execute }) {
+  const chat = new ChatTurn(parts, modelType);
+  const controller = new AbortController();
+  let turn;
+  const agent = workbenchAgent({
+    options: agentOptions(defaults),
+    turn: () => turn,
+    execute,
+    store: { commit() {} },
+  });
+  agent.subscribe("*", (event) => {
+    const { own, shown } = logEvent(event, event.id, 0);
+    if (own) chat.workbench(shown);
+    else chat.native(event);
+  });
+  agent.watch(null, (shown) => chat.live(shown));
+  const record = (name, detail) => recordWorkbench(agent, "model", name, detail);
+  turn = {
+    ...makeRequest(null, defaults, modelType),
+    modelType,
+    signal: controller.signal,
+    generate: (request, _, live) =>
+      generate(
+        request,
+        async (text) => {
+          live.piece(text);
+          await later();
+        },
+        record,
+      ),
+  };
+  return runTurn(agent, prompt, controller.signal, defaults);
+}
+
 test("streaming previews reconcile with native replies and repeated tool calls update in place", async () => {
-  const module = await WebAssembly.compile(
-    await readFile(new URL("../src/lib/wasm/corduroy.wasm", import.meta.url)),
-  );
-  const parts = [];
-  const turn = new ChatTurn(parts);
-  const ids = new Map();
-  let id = 0;
   let request = 0;
-  const record = (name, detail) => turn.workbench({ id: ++id, name, detail });
-  const answer = await runHarness(
-    module,
-    makeRequest([{ role: "user", content: "Read two files." }], null, defaults),
-    {
-      signal: new AbortController().signal,
-      onCommit(batch) {
-        const commit = nativeJournalCommit(batch, ids, id + 1, Date.now());
-        id += batch.length;
-        for (const event of commit) turn.native(event);
-      },
-      generate() {
-        record("request.send", "Model request");
-        if (request++ === 0) {
-          record("stream.delta", "Checking. <|tool_");
-          assert.equal(parts.at(-1).content, "Checking. ");
-          return "Checking. " + callStart + '[read(path="one"),read(path="two")]' + callEnd;
-        }
-        return "Finished."; // Streaming can be disabled for the final response.
-      },
-      execute({ arguments: { path } }) {
-        const calls = parts.filter((part) => part.kind === "tool");
-        assert.deepEqual(
-          calls.map((part) => part.input.path),
-          ["one", "two"],
-        );
-        if (path === "one") {
-          assert.deepEqual(
-            calls.map((part) => part.status),
-            ["Running", "Running"],
-          );
-          return "Tool failed: literal file contents";
-        }
+  const parts = [];
+  const answer = await drive({
+    parts,
+    prompt: "Read two files.",
+    async generate(_, show, record) {
+      record("request.send", "Model request");
+      if (request++ === 0) {
+        await show("Checking. <|tool_");
+        assert.equal(parts.at(-1).content, "Checking. ");
+        return "Checking. " + callStart + '[read(path="one"),read(path="two")]' + callEnd;
+      }
+      return "Finished."; // Streaming can be disabled for the final response.
+    },
+    async execute({ arguments: { path } }) {
+      const calls = parts.filter((part) => part.kind === "tool");
+      assert.deepEqual(
+        calls.map((part) => part.input.path),
+        ["one", "two"],
+      );
+      if (path === "one") {
         assert.deepEqual(
           calls.map((part) => part.status),
-          ["Done", "Running"],
+          ["Running", "Running"],
         );
-        record("tool.error", "File missing");
-        throw new Error("File missing");
-      },
+        return "Tool failed: literal file contents";
+      }
+      assert.deepEqual(
+        calls.map((part) => part.status),
+        ["Done", "Running"],
+      );
+      throw new Error("File missing");
     },
-  );
+  });
   assert.equal(answer, "Finished.");
+  const all = parts;
   assert.deepEqual(
-    parts.map((part) => part.kind),
+    all.map((part) => part.kind),
     ["model", "text", "tool", "tool", "model", "text"],
   );
   assert.deepEqual(
-    parts.filter((part) => part.kind === "text").map((part) => part.content),
+    all.filter((part) => part.kind === "text").map((part) => part.content),
     ["Checking.", "Finished."],
   );
-  assert.equal(parts[2].output, "Tool failed: literal file contents");
-  assert.equal(parts[2].status, "Done");
-  assert.equal(parts[3].output, "File missing");
-  assert.equal(parts[3].status, "Failed");
-  for (const part of parts.filter((item) => item.kind !== "text")) assert.ok(part.endId > part.id);
+  assert.equal(all[2].output, "Tool failed: literal file contents");
+  assert.equal(all[2].status, "Done");
+  assert.equal(all[3].output, "File missing");
+  assert.equal(all[3].status, "Failed");
+  for (const part of all.filter((item) => item.kind !== "text")) assert.ok(part.endId > part.id);
 });
 
 test("planning, fallback and cancellation settle only pending blocks and preserve completed steps", () => {
@@ -102,7 +131,7 @@ test("a closing-only thinking marker reclassifies the streamed prefix before a t
   const parts = [];
   const turn = new ChatTurn(parts, "lfm3");
   turn.workbench({ id: 1, name: "request.send" });
-  const delta = (id, detail) => turn.workbench({ id, name: "stream.delta", detail });
+  const delta = (_, text) => turn.live({ type: "text", text });
   delta(2, "Check the file.");
   const original = parts[1];
   delta(3, "</thi");
@@ -111,7 +140,8 @@ test("a closing-only thinking marker reclassifies the streamed prefix before a t
   assert.equal(parts[1], original);
   assert.equal(original.kind, "reasoning");
   assert.equal(original.status, "Done");
-  assert.equal(original.endId, 4);
+  // A preview's end is its request's: what settles it is a piece, never an event.
+  assert.equal(original.endId, 1);
   turn.native({
     id: 5,
     topic: "message",
@@ -134,7 +164,7 @@ test("thinking blocks span chunks, settle on close, and preserve the answer and 
   const parts = [];
   const turn = new ChatTurn(parts, "lfm3");
   turn.workbench({ id: 1, name: "request.send" });
-  const delta = (id, detail) => turn.workbench({ id, name: "stream.delta", detail });
+  const delta = (_, text) => turn.live({ type: "text", text });
   delta(2, "<thi");
   assert.equal(parts.length, 1);
   delta(3, "nk>Compare");
@@ -172,53 +202,38 @@ test("thinking blocks span chunks, settle on close, and preserve the answer and 
 });
 
 test("a prompt-prefilled LFM3 turn shows thinking before output, then a normal tool preamble", async () => {
-  const module = await WebAssembly.compile(
-    await readFile(new URL("../src/lib/wasm/corduroy.wasm", import.meta.url)),
-  );
   const parts = [];
-  const turn = new ChatTurn(parts, "lfm3");
-  const ids = new Map();
-  let id = 0;
-  const record = (name, detail) => turn.workbench({ id: ++id, name, detail });
   const call = (path) =>
     "<tool_call><function=read><parameter=path>" + path + "</parameter></function></tool_call>";
   const reasoning = "Consider " + call("example") + ".";
   const calls = [];
-  const answer = await runHarness(
-    module,
-    makeRequest([{ role: "user", content: "Read the notes." }], null, defaults, "lfm3"),
-    {
-      signal: new AbortController().signal,
-      modelType: "lfm3",
-      onCommit(batch) {
-        const commit = nativeJournalCommit(batch, ids, id + 1, Date.now());
-        id += batch.length;
-        for (const event of commit) turn.native(event);
-      },
-      generate(request) {
-        record("request.send");
-        record("reasoning.start");
-        const block = parts.at(-1);
-        assert.deepEqual([block.kind, block.status, block.content], ["reasoning", "Thinking", ""]);
-        if (request.messages.at(-1).role === "tool") {
-          assert.ok(request.messages.at(-2).content.startsWith("<think>"));
-          // No streamed deltas, and an empty thinking span before the answer.
-          return "<think></think>Finished.";
-        }
-        record("stream.delta", reasoning + "</thi");
-        assert.equal(block.content, reasoning);
-        record("stream.delta", "nk>I'll check the file. " + call("notes.md"));
-        assert.equal(block.status, "Done");
-        assert.equal(parts.at(-1).kind, "text");
-        assert.equal(parts.at(-1).content, "I'll check the file. ");
-        return "<think>" + reasoning + "</think>I'll check the file. " + call("notes.md");
-      },
-      execute(tool) {
-        calls.push(tool.arguments.path);
-        return "Notes.";
-      },
+  const answer = await drive({
+    parts,
+    prompt: "Read the notes.",
+    modelType: "lfm3",
+    async generate(request, show, record) {
+      record("request.send");
+      record("reasoning.start");
+      const block = parts.at(-1);
+      assert.deepEqual([block.kind, block.status, block.content], ["reasoning", "Thinking", ""]);
+      if (request.messages.at(-1).role === "tool") {
+        assert.ok(request.messages.at(-2).content.startsWith("<think>"));
+        // No streamed pieces, and an empty thinking span before the answer.
+        return "<think></think>Finished.";
+      }
+      await show(reasoning + "</thi");
+      assert.equal(block.content, reasoning);
+      await show("nk>I'll check the file. " + call("notes.md"));
+      assert.equal(block.status, "Done");
+      assert.equal(parts.at(-1).kind, "text");
+      assert.equal(parts.at(-1).content, "I'll check the file. ");
+      return "<think>" + reasoning + "</think>I'll check the file. " + call("notes.md");
     },
-  );
+    async execute(tool) {
+      calls.push(tool.arguments.path);
+      return "Notes.";
+    },
+  });
   assert.equal(answer, "<think></think>Finished.");
   assert.deepEqual(calls, ["notes.md"]);
   assert.deepEqual(

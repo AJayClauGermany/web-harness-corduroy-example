@@ -55,13 +55,19 @@ export const defaults = {
   planBeforeActing: false,
 };
 
-export const contextLimits = { messages: 5, messageUnits: 1000, fileUnits: 1600 };
+// The conversation is Corduroy's, read back from the journal; the small model is shown the
+// turns since the third last message, and at most this much of the selected file.
+export const contextLimits = { turns: 3, fileUnits: 1600 };
 
 export function attachmentText(file, settings) {
   return settings.attachFile && file ? file.text.slice(0, contextLimits.fileUnits) : "";
 }
 
-export function makeRequest(messages, file, settings, modelType) {
+/**
+ * What a turn asks of the model beside the conversation: the system prompt (the agent file's,
+ * how to call a tool, and the selected file) and the generation settings.
+ */
+export function makeRequest(file, settings, modelType) {
   const context =
     settings.attachFile && file
       ? "\nSelected workspace file: " + file.name + "\n" + attachmentText(file, settings)
@@ -74,26 +80,19 @@ export function makeRequest(messages, file, settings, modelType) {
       : `To list files, call ${callStart}[bash(command="ls")]${callEnd}. `) +
     "Wait for the tool result, then answer using its output.";
   return {
-    ...(settings.planBeforeActing && {
-      planningPrompt:
-        "Draft a short action plan for the latest request. In up to three short steps, identify the files, any tools needed (read, write, edit, bash), and how to check the result. Use plain text. The work will be done in the next pass." +
-        context,
-    }),
-    messages: [
-      { role: "system", content: prompt + context },
-      ...messages
-        .filter((message) => message.role !== "shell" && message.content && !message.failed)
-        .slice(-contextLimits.messages)
-        .map(({ role, content }) => ({
-          role,
-          content: content.slice(-contextLimits.messageUnits),
-        })),
-    ],
-    temperature: settings.temperature,
-    max_tokens: settings.maxTokens,
-    context_tokens: settings.context_tokens,
-    output_tokens: settings.output_tokens,
-    stream: settings.streaming ?? true,
+    system: prompt + context,
+    settings: {
+      ...(settings.planBeforeActing && {
+        planningPrompt:
+          "Draft a short action plan for the latest request. In up to three short steps, identify the files, any tools needed (read, write, edit, bash), and how to check the result. Use plain text. The work will be done in the next pass." +
+          context,
+      }),
+      temperature: settings.temperature,
+      max_tokens: settings.maxTokens,
+      context_tokens: settings.context_tokens,
+      output_tokens: settings.output_tokens,
+      stream: settings.streaming ?? true,
+    },
   };
 }
 

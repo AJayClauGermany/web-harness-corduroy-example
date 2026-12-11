@@ -1,28 +1,18 @@
-import { initialFiles, makeRequest, attachmentText, defaultModelName } from "./workbench.js";
+import {
+  initialFiles,
+  makeRequest,
+  attachmentText,
+  contextLimits,
+  defaultModelName,
+} from "./workbench.js";
 import { agentFilename, readAgentFile, setAgentScalar, setAgentModel } from "./agent-file.js";
-import { logHeader, journalLine, nativeJournalCommit } from "./session-journal.js";
+import { logHeader, journalCommit, logEvent, recordWorkbench } from "./session-journal.js";
 import initialAgentFile from "./corduroy.toml?raw";
 import { BrowserProvider } from "./provider.js";
 import { inspectLocalModel } from "./local-model.js";
 import { Workspace } from "./workspace-tools.js";
 import { ChatTurn } from "./chat-turn.js";
-import { runHarness } from "./harness.js";
-import wasmUrl from "./wasm/corduroy.wasm?url&inline";
-
-let compiled;
-async function harnessModule() {
-  compiled ??= fetch(wasmUrl)
-    .then((response) => {
-      if (!response.ok) throw new Error("Could not load the Corduroy WASM module.");
-      return response.arrayBuffer();
-    })
-    .then((bytes) => WebAssembly.compile(bytes))
-    .catch((error) => {
-      compiled = undefined;
-      throw error;
-    });
-  return compiled;
-}
+import { agentOptions, runTurn, workbenchAgent } from "./harness.js";
 
 export class Session {
   files = $state(initialFiles());
@@ -35,14 +25,11 @@ export class Session {
   settings = $derived(this.agent);
   journal = $state({ name: "", text: logHeader });
   epoch = Date.now();
-  journalTime = this.epoch;
   messages = $state([]);
   draft = $state("");
   events = $state([]);
   logRows = $state([]);
   chatDebug = $state(false);
-  showStreamedText = $state(true);
-  inspectStreamDeltas = $state(false);
   token = $state("");
   runtime = $derived(this.agent.runtime);
   device = $state("");
@@ -69,7 +56,16 @@ export class Session {
   start = performance.now();
   controller;
   chatTurn;
+  // Corduroy itself: one agent for the tab, opened again over its events when a setting it
+  // was made with changes. Its events are the journal and the session log.
+  harness;
+  harnessKey;
+  // Corduroy's event ids, to the session log's.
+  ids = new Map();
+  // What the turn under way asks of the model, read by the provider and the prompt part.
+  turn;
   constructor(previous) {
+    previous?.dispose();
     // The idle worker owns the loaded weights. Each generation receives its
     // conversation from the new session.
     this.provider = previous?.provider ?? new BrowserProvider();
@@ -94,6 +90,7 @@ export class Session {
     }
     this.journal.name = this.agent.logFilename;
     this.files.push(this.agentFile, this.journal);
+    this.openHarness();
     this.workspace = new Workspace(
       this.files,
       undefined,
@@ -103,7 +100,7 @@ export class Session {
       },
       this.journal,
     );
-    this.record("harness", "process/start", "Opened the browser event journal.", {
+    this.record("harness", "process.start", "Opened the browser event journal.", {
       payload: JSON.stringify({
         program: "corduroy-workbench",
         version: "0.1.0",
@@ -119,53 +116,62 @@ export class Session {
     this.record("config", "config.load", "Applied the initial generation and context settings.");
     this.record("harness", "harness.ready", "Waiting for a chat message.");
   }
-  record(source, name, detail, extra = {}) {
-    const event = {
-      id: this.events.length + 1,
-      time: performance.now() - this.start,
-      source,
-      name,
-      detail,
-      ...extra,
-    };
-    this.journalTime = Math.max(this.journalTime, this.epoch + Math.floor(event.time));
-    this.journal.text += journalLine(event, this.sessionId, this.journalTime);
-    this.showEvent(event);
-    this.chatTurn?.workbench(event);
-    return event.id;
+  // The agent's options from the agent file, and whether they are the ones it was made with.
+  harnessOptions() {
+    const options = { ...agentOptions(this.settings), model: this.modelName };
+    return { options, key: JSON.stringify(options) };
   }
-  recordNative(batch, ids) {
-    if (!batch.length) return;
-    this.journalTime = Math.max(this.journalTime, batch[0].time);
-    const commit = nativeJournalCommit(batch, ids, this.events.length + 1, this.journalTime);
-    this.journal.text += JSON.stringify(commit) + "\n";
-    for (const [index, event] of commit.entries()) {
-      this.chatTurn?.native(event);
-      this.showEvent({
-        id: event.id,
-        time: event.time - this.epoch,
-        source: "harness",
-        name: event.topic,
-        detail: "Corduroy event from " + event.source + ".",
-        payload: batch[index].payload,
-        stage: 2,
-      });
-    }
+  openHarness(events) {
+    const { options, key } = this.harnessOptions();
+    const harness = workbenchAgent({
+      options,
+      events,
+      turn: () => this.turn,
+      execute: (call) => this.workspace.execute(call, this.controller?.signal),
+      store: { commit: (batch) => (this.journal.text += journalCommit(batch)) },
+    });
+    harness.subscribe("*", (event) => this.hear(event));
+    harness.watch(null, (shown) => {
+      if (shown.type !== "text") return;
+      this.stage = 3;
+      this.chunks++;
+      this.chatTurn?.live(shown);
+    });
+    this.harness = harness;
+    this.harnessKey = key;
+  }
+  // The settings an agent is made with changed: the same events, under the new ones.
+  reopenHarness() {
+    if (this.harnessOptions().key === this.harnessKey) return;
+    const events = this.harness.events();
+    this.harness.free();
+    this.openHarness(events);
+  }
+  dispose() {
+    this.harness?.free();
+    this.harness = undefined;
+  }
+  // The workbench's own events are the extension `workbench`'s, in Corduroy's stream.
+  record(source, name, detail, extra = {}) {
+    recordWorkbench(this.harness, source, name, detail, extra);
+    return this.events.at(-1).id;
+  }
+  // Each event as it is committed: shown in the session log and the chat. A listener only
+  // tells; nothing here drives the agent.
+  hear(event) {
+    const id = this.events.length + 1;
+    this.ids.set(event.id, id);
+    const { own, shown } = logEvent(event, id, this.epoch);
+    this.showEvent(shown);
+    if (own) this.chatTurn?.workbench(shown);
+    else this.chatTurn?.native({ ...event, id, cause: this.ids.get(event.cause) ?? null });
   }
   showEvent(event) {
     this.events.push(event);
-    const last = this.logRows.at(-1);
-    if (event.name === "stream.delta" && last?.event.name === event.name) {
-      last.count++;
-    } else {
-      this.logRows.push({ event, count: 1, expanded: false });
-    }
+    this.logRows.push({ event, count: 1, expanded: false });
   }
   adjacentEventId(id, direction) {
-    for (let i = id - 1 + direction; i >= 0 && i < this.events.length; i += direction) {
-      if (this.inspectStreamDeltas || this.events[i].name !== "stream.delta")
-        return this.events[i].id;
-    }
+    return this.events[id - 1 + direction]?.id;
   }
   selectFile(file) {
     this.selectedName = file.name;
@@ -271,21 +277,6 @@ export class Session {
     if (!this.token)
       throw new Error("Issue a session token in Credentials, then send your message again.");
   }
-  async executeTool(call, signal) {
-    // The native journal records a successful signal delivery even when the host tool failed.
-    try {
-      const output = await this.workspace.execute(call, signal);
-      if (call.name === "bash") {
-        const { exitCode } = JSON.parse(output);
-        if (exitCode !== 0)
-          this.record("harness", "tool.error", "bash exited with code " + exitCode);
-      }
-      return output;
-    } catch (error) {
-      this.record("harness", "tool.error", error.message);
-      throw error;
-    }
-  }
   async runShell(input, signal) {
     const command = input.slice(1).trimStart();
     const call = { name: "bash", arguments: { command } };
@@ -371,15 +362,10 @@ export class Session {
       this.messages.push({ role: "user", content: text });
       this.record("chat", "message.receive", text, { stage: 0 });
       this.stage = 1;
-      const request = makeRequest(
-        this.messages,
-        this.file,
-        this.settings,
-        this.localModel?.architecture,
-      );
+      const request = makeRequest(this.file, this.settings, this.localModel?.architecture);
       this.turnContext = {
         input: text,
-        history: request.messages.length - 2,
+        history: Math.min(this.turns - 1, contextLimits.turns - 1),
         file: this.settings.attachFile ? this.file?.name : null,
         fileUnits: attachmentText(this.file, this.settings).length,
         fileTotal: this.file?.text.length ?? 0,
@@ -398,17 +384,16 @@ export class Session {
       );
       this.checkCredential();
       this.stage = 2;
-      const nativeIds = new Map();
-      reply.content = await runHarness(await harnessModule(), request, {
+      this.reopenHarness();
+      const { max_seconds, max_output_tokens } = this.settings;
+      this.turn = {
+        system: request.system,
+        settings: request.settings,
         signal,
-        max_turns: this.settings.max_turns,
-        max_seconds: this.settings.max_seconds,
-        max_output_tokens: this.settings.max_output_tokens,
-        model: this.modelName,
+        deadline: max_seconds === undefined ? Infinity : performance.now() + max_seconds * 1000,
+        usage: max_output_tokens !== undefined,
         modelType: this.localModel?.architecture,
-        execute: (call) => this.executeTool(call, signal),
-        onCommit: (batch) => this.recordNative(batch, nativeIds),
-        generate: async (modelRequest, modelSignal) => {
+        generate: async (modelRequest, modelSignal, live) => {
           this.stage = 2;
           await this.prepare(modelSignal);
           let outputTokens = 0;
@@ -472,10 +457,8 @@ export class Session {
                     );
                     return;
                   }
-                  if (event.type !== "delta") return;
-                  this.stage = 3;
-                  this.chunks++;
-                  this.record("model", "stream.delta", event.text, { stage: 3 });
+                  // Shown through Corduroy's live channel, never recorded.
+                  if (event.type === "delta") live.piece(event.text);
                 },
               );
               return { text, outputTokens };
@@ -499,13 +482,16 @@ export class Session {
               stage: 2,
               payload: error.message,
             });
+            // Corduroy records the retry and voids what its live channel showed.
+            live.retry(error);
             this.modelState = "Unloaded";
             this.device = "";
             await this.prepare(modelSignal, "wasm");
             return generate();
           }
         },
-      });
+      };
+      reply.content = await runTurn(this.harness, text, signal, this.settings);
       this.record("chat", "response.complete", "Delivered " + this.chunks + " chunks to chat.", {
         stage: 3,
       });
@@ -531,6 +517,7 @@ export class Session {
         stage: this.stage,
       });
     } finally {
+      this.turn = undefined;
       if (text && !text.startsWith("!") && this.turnContext)
         this.turnContext.lastEvent = this.events.length;
       this.controller = undefined;

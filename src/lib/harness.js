@@ -1,126 +1,219 @@
+import init, { Agent } from "./corduroy/corduroy_web.js";
 import { callStart, callEnd, parseCompletion } from "./model-protocol.js";
 import { workspaceTools } from "./workspace-tools.js";
-import { defaults, defaultModelName } from "./workbench.js";
+import { contextLimits } from "./workbench.js";
+import { WORKBENCH } from "./session-journal.js";
 
-const encode = (value) => new TextEncoder().encode(JSON.stringify(value));
-const decoder = new TextDecoder();
+// Corduroy's own build for a web page (corduroy-web, built by scripts/corduroy-web.sh): the
+// core and the loop, bound as `Agent`. The workbench hands it what a browser has (the model
+// in its worker, the workspace's tools, the clock, the journal file) and reads back events.
+export { Agent };
 
-// One instance owns one Rust run. The browser supplies the clock, model and
-// four in-memory tools. No WASI filesystem, socket or process imports exist.
-export async function runHarness(
-  module,
-  request,
-  {
-    generate,
-    execute,
-    onEvent,
-    onCommit,
-    signal,
-    modelType,
-    model = defaultModelName,
-    max_turns = defaults.max_turns,
-    max_seconds,
-    max_output_tokens,
-  },
-) {
-  const deadline = max_seconds === undefined ? Infinity : performance.now() + max_seconds * 1000;
-  const history = request.messages.slice(1, -1);
-  let input = encode({
-    model,
-    max_turns,
-    // The harness keeps both budgets between model requests and records why a run ended.
-    max_seconds,
-    max_output_tokens,
-    system: request.messages[0].content,
-    prompt: request.messages.at(-1).content,
-    tools: workspaceTools,
+/** The extension the workspace's tools are of: each call waits for `workspace/<call id>`. */
+export const WORKSPACE = "workspace";
+
+export { WORKBENCH };
+
+let started;
+
+/** Load Corduroy's WebAssembly once: `wasm` is its bytes, a URL or a response. */
+export function startCorduroy(wasm) {
+  started ??= init({ module_or_path: wasm }).catch((error) => {
+    started = undefined;
+    throw error;
   });
-  let pending;
-  let tool;
-  let outcome;
-  let callId = 0;
-  const wasm = await WebAssembly.instantiate(module, {
-    browser: {
-      now_ms: Date.now,
-      input_length: () => input.length,
-      copy_input: (ptr, len) => new Uint8Array(wasm.exports.memory.buffer, ptr, len).set(input),
-      notify(kind, ptr, len) {
-        const data = JSON.parse(
-          decoder.decode(new Uint8Array(wasm.exports.memory.buffer, ptr, len)),
-        );
-        if (kind === 0) pending = data;
-        else if (kind === 2) outcome = data;
-        else if (kind === 3) {
-          onCommit?.(data);
-          // Preserve the workspace tool callback for existing embedders.
-          if (onEvent) {
-            for (const { topic, payload } of data)
-              if (topic.startsWith("tool/")) onEvent({ topic, payload });
-          }
-        } else if (kind === 1) tool = data;
-        else throw new Error("Unknown harness callback.");
-      },
-    },
-  });
-  signal.throwIfAborted();
-  wasm.exports.start();
-  while (true) {
-    signal.throwIfAborted();
-    wasm.exports.step();
-    if (outcome) {
-      if (outcome.error) throw new Error(outcome.error);
-      return outcome.answer;
-    }
-    if (tool) {
-      try {
-        input = encode({ output: await execute(tool) });
-      } catch (error) {
-        input = encode({ error: error.message });
-      }
-      signal.throwIfAborted();
-      tool = undefined;
-      wasm.exports.supply_reply();
-      continue;
-    }
-    if (!pending) throw new Error("Harness suspended without a model request.");
-    const { model: requestedModel, system, messages, tools } = pending;
-    pending = undefined;
-    const formatted = messages.map(({ role, content, calls }) => {
-      if (!calls?.length) return { role, content };
-      if (modelType === "lfm3") {
-        return {
-          role,
-          content,
-          tool_calls: calls.map((fn) => ({ type: "function", function: fn })),
-        };
-      }
-      return { role, content: callStart + JSON.stringify(calls) + callEnd + content };
-    });
-    const modelRequest = {
-      ...request,
-      model: requestedModel,
-      messages: [{ role: "system", content: system }, ...history, ...formatted],
-      tools,
+  return started;
+}
+
+/**
+ * The workspace's four tools as an extension's, each done by `execute(call)` as an errand:
+ * one call at a time, in the order the model asked. Corduroy holds each result to its budget
+ * and records a refusal as a failed call.
+ */
+export function workspaceExtension(execute) {
+  return {
+    tools: workspaceTools.map(({ name, description, parameters }) => ({
+      name,
+      description,
+      inputSchema: parameters,
+      readOnly: name === "read",
+      // Reading twice is reading once: after the agent is opened again over its events, a
+      // read still waiting is made again; any other call fails, and the model is told.
+      replaySafe: name === "read",
+      resultTokens: 1024,
+      keep: "head",
+      errand: true,
+      run: (input) => execute({ name, arguments: input }),
+    })),
+  };
+}
+
+/**
+ * The agent's budgets from the agent file's settings: `max_turns`, and where they are set,
+ * `max_seconds` (kept between model requests by the web page's clock) and `max_output_tokens`.
+ */
+export function agentOptions({ max_turns, max_seconds, max_output_tokens }) {
+  const most = 2 ** 32 - 1;
+  const whole = (name, value) => {
+    if (!Number.isInteger(value) || value < 0 || value > most)
+      throw new Error(`${name} must be a whole number from 0 to ${most}.`);
+    return value;
+  };
+  if (max_seconds !== undefined && !(Number.isFinite(max_seconds) && max_seconds >= 0))
+    throw new Error("max_seconds must be a number of seconds, 0 or more.");
+  return {
+    maxTurns: whole("max_turns", max_turns),
+    ...(max_seconds !== undefined && { maxSeconds: max_seconds }),
+    ...(max_output_tokens !== undefined && {
+      maxOutputTokens: whole("max_output_tokens", max_output_tokens),
+    }),
+  };
+}
+
+/**
+ * The workbench's agent: Corduroy over `events` (none for a new one), committing to `store`,
+ * with the browser's model as its provider, the workbench's prompt and the workspace's tools.
+ * `turn()` gives what the turn under way asks (see `workbenchProvider`) and its `system`.
+ */
+export function workbenchAgent({ options, turn, execute, events, store }) {
+  const agent = new Agent({ ...options, provider: workbenchProvider(turn), events, store });
+  agent.extension(WORKBENCH, { prompt: () => turn()?.system });
+  agent.extension(WORKSPACE, workspaceExtension(execute));
+  return agent;
+}
+
+/** The messages since the `turns`th last person's message: what the small model is shown. */
+export function recent(messages, turns = contextLimits.turns) {
+  let start = messages.length;
+  for (let seen = 0; start > 0 && seen < turns;) if (messages[--start].role === "user") seen++;
+  return messages.slice(start);
+}
+
+/** A message in the chat-completions shape, in the form the selected model's template takes. */
+function formatted(message, modelType) {
+  if (message.role === "tool") return { role: "tool", content: message.content };
+  const calls = (message.tool_calls ?? []).map(({ function: fn }) => ({
+    name: fn.name,
+    arguments: JSON.parse(fn.arguments || "{}"),
+  }));
+  const content = message.content ?? "";
+  if (!calls.length) return { role: message.role, content };
+  if (modelType === "lfm3")
+    return {
+      role: message.role,
+      content,
+      tool_calls: calls.map((fn) => ({ type: "function", function: fn })),
     };
-    // The harness checks the time limit before each request; the browser has the timer
-    // that also interrupts a pending provider call at the deadline.
-    const result = await generateBeforeDeadline(generate, modelRequest, signal, deadline);
-    signal.throwIfAborted();
-    if (max_output_tokens !== undefined) {
-      if (!Number.isSafeInteger(result.outputTokens) || result.outputTokens < 0)
+  return { role: message.role, content: callStart + JSON.stringify(calls) + callEnd + content };
+}
+
+/** The model's text, read back as a reply in the chat-completions shape. */
+function reply(result, modelType) {
+  const text = typeof result === "string" ? result : result.text;
+  const { text: content, calls } = parseCompletion(text, modelType);
+  const message = { role: "assistant", content };
+  if (calls.length)
+    message.tool_calls = calls.map(({ name, arguments: input }) => ({
+      type: "function",
+      function: { name, arguments: JSON.stringify(input) },
+    }));
+  const tokens = result?.outputTokens;
+  return {
+    choices: [{ message, finish_reason: calls.length ? "tool_calls" : "stop" }],
+    ...(Number.isSafeInteger(tokens) && { usage: { completion_tokens: tokens } }),
+  };
+}
+
+/**
+ * The browser's model as Corduroy's provider. `turn()` gives what the turn under way asks of
+ * it: `generate(request, signal, live)`, the `modelType`, the `settings` of the request
+ * (temperature, budgets, planning prompt), the stop `signal`, the run's `deadline` (from
+ * `performance.now()`) and whether each reply must say what it cost (`usage`).
+ * `live.piece(text)` shows text as it is written, and `live.retry(error)` says the request
+ * is made again: Corduroy records it and voids what was shown.
+ */
+export function workbenchProvider(turn) {
+  return {
+    async complete(request, onPiece, onRetry) {
+      const { generate, modelType, settings, signal, deadline = Infinity, usage } = turn();
+      const [first, ...rest] = request.messages;
+      const system = first?.role === "system" ? [first] : [];
+      const conversation = first?.role === "system" ? rest : request.messages;
+      const asked = {
+        ...settings,
+        model: request.model,
+        messages: [...system, ...recent(conversation).map((m) => formatted(m, modelType))],
+        tools: (request.tools ?? []).map((tool) => tool.function),
+      };
+      const live = {
+        piece: (text) => onPiece?.({ type: "text", text }),
+        retry: (error) => onRetry?.(error),
+      };
+      const result = await beforeDeadline(
+        (modelSignal) => generate(asked, modelSignal, live),
+        signal,
+        deadline,
+      );
+      if (usage && !Number.isSafeInteger(result?.outputTokens))
         throw new Error("The provider must report output token usage for max_output_tokens.");
+      return reply(result, modelType);
+    },
+  };
+}
+
+/**
+ * Run `prompt` in the agent's main session, stopping it when `signal` aborts: the answer, or
+ * an error that says why there is none.
+ */
+export async function runTurn(agent, prompt, signal, limits = {}) {
+  const stop = () => {
+    try {
+      agent.stop();
+    } catch {
+      // No run to stop yet: the abort is seen below.
     }
-    const reply = parseCompletion(typeof result === "string" ? result : result.text, modelType);
-    for (const call of reply.calls) call.id = String(++callId);
-    if (Number.isSafeInteger(result.outputTokens))
-      reply.usage = { output_tokens: result.outputTokens };
-    input = encode(reply);
-    wasm.exports.supply_reply();
+  };
+  signal.throwIfAborted();
+  signal.addEventListener("abort", stop, { once: true });
+  try {
+    const outcome = await agent.run(prompt).catch((error) => {
+      signal.throwIfAborted();
+      throw error;
+    });
+    signal.throwIfAborted();
+    return answerOf(outcome, limits);
+  } finally {
+    signal.removeEventListener("abort", stop);
   }
 }
 
-async function generateBeforeDeadline(generate, request, signal, deadline) {
-  if (deadline === Infinity) return generate(request, signal);
+/** The answer of a run's outcome, or an error that says why it has none. */
+export function answerOf(outcome, { max_turns, max_output_tokens } = {}) {
+  switch (outcome.status) {
+    case "finished":
+    case "cut-off":
+      return outcome.answer;
+    case "turn-limit":
+      throw new Error(
+        `Turn limit reached (${max_turns}). Change Max model turns per run in Configuration.`,
+      );
+    case "time-limit":
+      throw new Error("Run time limit reached.");
+    case "output-limit":
+      throw new Error(`Run output limit reached (${max_output_tokens} tokens).`);
+    case "failed":
+      throw new Error(outcome.reason);
+    case "stopped":
+      throw new DOMException("Generation stopped.", "AbortError");
+    default:
+      throw new Error(`The run ended as ${outcome.status}: ${outcome.text ?? ""}`.trim());
+  }
+}
+
+// The harness checks the time limit before each request; the web page has the timer that
+// also cuts a model request still pending at the deadline.
+async function beforeDeadline(generate, signal, deadline) {
+  if (deadline === Infinity) return generate(signal);
   const timeout = new AbortController();
   let timer;
   const check = () => {
@@ -132,7 +225,7 @@ async function generateBeforeDeadline(generate, request, signal, deadline) {
   try {
     const modelSignal = AbortSignal.any([signal, timeout.signal]);
     modelSignal.throwIfAborted();
-    const result = await generate(request, modelSignal);
+    const result = await generate(modelSignal);
     modelSignal.throwIfAborted();
     if (performance.now() >= deadline) throw new Error("Run time limit reached.");
     return result;

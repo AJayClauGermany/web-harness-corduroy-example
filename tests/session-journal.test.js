@@ -1,71 +1,76 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { nativeJournalCommit, journalLine, logHeader } from "../src/lib/session-journal.js";
+import { Agent, startCorduroy } from "../src/lib/harness.js";
+import { journalCommit, logEvent, logHeader, recordWorkbench } from "../src/lib/session-journal.js";
 import { Workspace } from "../src/lib/workspace-tools.js";
 
-test("the JSONL stream stores startup and every individual browser event", () => {
-  const events = [
-    {
-      id: 1,
-      source: "harness",
-      name: "process/start",
-      payload: '{"program":"corduroy-workbench"}',
-    },
-    { id: 2, source: "model", name: "stream.delta", detail: "line one\nline two", stage: 3 },
-    { id: 3, source: "model", name: "stream.delta", detail: "next" },
-  ];
-  const text =
-    logHeader + events.map((event) => journalLine(event, "demo", 1000 + event.id)).join("");
-  const [version, ...commits] = text.trimEnd().split("\n").map(JSON.parse);
+await startCorduroy(
+  await readFile(new URL("../src/lib/corduroy/corduroy_web_bg.wasm", import.meta.url)),
+);
+
+/** An agent whose commits are written to a journal's text, as the session's are. */
+function journaled() {
+  const journal = { text: logHeader };
+  const agent = new Agent({
+    provider: { complete: () => Promise.reject(new Error("no model here")) },
+    store: { commit: (batch) => (journal.text += journalCommit(batch)) },
+  });
+  return { agent, journal };
+}
+
+test("the workbench's own events are the workbench extension's, one commit a line", () => {
+  const { agent, journal } = journaled();
+  recordWorkbench(agent, "harness", "process.start", "Opened the journal.", {
+    payload: '{"program":"corduroy-workbench"}',
+  });
+  recordWorkbench(agent, "files", "file.open", "line one\nline two", { stage: 1 });
+
+  const [version, opened, ...commits] = journal.text.trimEnd().split("\n").map(JSON.parse);
   assert.deepEqual(version, { "corduroy-log": 4 });
-  assert.equal(commits.length, 3);
-  assert.deepEqual(commits[0], [
-    {
-      id: 1,
-      time: 1001,
-      session: null,
-      source: "harness",
-      cause: null,
-      topic: "process/start",
-      payload: { program: "corduroy-workbench" },
-    },
-  ]);
+  // The agent starts its main session as it opens: Corduroy's own first commit.
+  assert.deepEqual(
+    opened.map((event) => event.topic),
+    ["session/start"],
+  );
+  assert.equal(commits.length, 2);
+  const [started] = commits[0];
+  assert.equal(started.id, 2);
+  assert.equal(started.source, "plugin:workbench");
+  assert.equal(started.topic, "workbench/process/start");
+  assert.equal(started.session, null);
+  assert.deepEqual(started.payload, {
+    panel: "harness",
+    name: "process.start",
+    detail: "Opened the journal.",
+    payload: '{"program":"corduroy-workbench"}',
+  });
   assert.equal(commits[1][0].payload.detail, "line one\nline two");
-  assert.equal(commits[2][0].topic, "workbench/stream/delta");
-  assert.equal(commits[2][0].session, "demo");
+  assert.deepEqual([...opened, ...commits.flat()], agent.events());
 });
 
-test("native commits retain batch boundaries, sources and causal links across intervening browser events", () => {
-  const ids = new Map();
-  const base = { time: 1000, session: "main", source: "harness", cause: null, payload: "{}" };
-  const start = nativeJournalCommit([{ ...base, id: 1, topic: "run/start" }], ids, 6, 1000);
-  assert.equal(start[0].id, 6);
-  const batch = nativeJournalCommit(
-    [
-      { ...base, id: 2, cause: 1, topic: "tool/start" },
-      {
-        ...base,
-        id: 3,
-        cause: 2,
-        source: "environment",
-        topic: "tool/result",
-        payload: '{"output":"done"}',
-      },
-    ],
-    ids,
-    10,
-    1001,
-  );
-  assert.deepEqual(
-    batch.map(({ id, cause }) => [id, cause]),
-    [
-      [10, 6],
-      [11, 10],
-    ],
-  );
-  assert.equal(batch[1].source, "environment");
-  assert.deepEqual(batch[1].payload, { output: "done" });
-  assert.equal(batch[1].session, "main");
+test("the session log shows the workbench's events as recorded and Corduroy's by topic", () => {
+  const { agent } = journaled();
+  recordWorkbench(agent, "model", "model.load", "Loading.", { stage: 2 });
+  agent.record("plugin:other", [{ topic: "other/said", payload: { text: "hi" } }]);
+  const [own, other] = agent.events().slice(-2);
+
+  const mine = logEvent(own, 7, own.time - 1500);
+  assert.equal(mine.own, true);
+  assert.deepEqual(mine.shown, {
+    id: 7,
+    time: 1500,
+    source: "model",
+    name: "model.load",
+    detail: "Loading.",
+    stage: 2,
+    payload: undefined,
+  });
+  const theirs = logEvent(other, 8, 0);
+  assert.equal(theirs.own, false);
+  assert.equal(theirs.shown.name, "other/said");
+  assert.equal(theirs.shown.source, "harness");
+  assert.deepEqual(JSON.parse(theirs.shown.payload), { text: "hi" });
 });
 
 test("the editor, file tools and shell share the live journal across refreshes and moves", async () => {
@@ -114,11 +119,7 @@ test("the editor, file tools and shell share the live journal across refreshes a
     journal,
   );
   assert.equal((await workspace.shell("read")).stdout, logHeader);
-  journal.text += journalLine(
-    { id: 1, source: "files", name: "file.open", detail: "notes" },
-    "demo",
-    1000,
-  );
+  journal.text += journalCommit([{ id: 1, topic: "workbench/file/open", payload: {} }]);
   assert.equal((await workspace.shell("read")).stdout, journal.text);
   workspace.checkJournalPath("logs/new.jsonl");
   journal.name = "logs/new.jsonl";
