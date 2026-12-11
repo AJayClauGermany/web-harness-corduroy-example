@@ -85,7 +85,12 @@
         {:else}
           <b>{message.role === "user" ? "You" : "Local model"}</b>
           {#if message.parts}
-            <ChatParts parts={message.parts} {inspect} />
+            <ChatParts
+              parts={message.parts}
+              debug={session.chatDebug}
+              pending={session.active && message === session.messages.at(-1)}
+              {inspect}
+            />
           {:else}
             <p>{message.content}</p>
           {/if}

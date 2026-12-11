@@ -1,15 +1,19 @@
 <script>
   import Icon from "./Icon.svelte";
 
-  let { parts, inspect } = $props();
+  let { parts, inspect, debug = false, pending = false } = $props();
+  const chatKinds = new Set(["text", "tool", "reasoning", "plan", "error"]);
+  let visibleParts = $derived(debug ? parts : parts.filter((part) => chatKinds.has(part.kind)));
   const icons = { context: "folder", model: "cpu", plan: "network", reasoning: "network", error: "alert" };
   const tools = { bash: "terminal", read: "book", write: "file", edit: "edit" };
 </script>
 
 <div class="turn-parts">
-  {#each parts as part (part)}
+  {#each visibleParts as part (part)}
     {#if part.kind === "text"}
       {#if part.content}<p>{part.content}</p>{/if}
+    {:else if part.kind === "error" && !debug}
+      <p class="error" role="alert">{part.title}</p>
     {:else}
       {@const running = part.status === "Running" || part.status === "Thinking"}
       <details class="step" class:running class:failed={part.status === "Failed"} class:planning={part.kind === "plan" || part.kind === "reasoning"}>
@@ -33,15 +37,19 @@
           {:else if part.kind !== "error"}
             <p>{part.kind === "reasoning" ? part.content : part.detail}</p>
           {/if}
-          <div class="links">
-            <button onclick={() => inspect(part.id)}>Event #{part.id} ↗</button>
-            {#if part.endId && part.endId !== part.id}
-              <button onclick={() => inspect(part.endId)}>End #{part.endId} ↗</button>
-            {/if}
-          </div>
+          {#if debug}
+            <div class="links">
+              <button onclick={() => inspect(part.id)}>Event #{part.id} ↗</button>
+              {#if part.endId && part.endId !== part.id}
+                <button onclick={() => inspect(part.endId)}>End #{part.endId} ↗</button>
+              {/if}
+            </div>
+          {/if}
         </div>
       </details>
     {/if}
+  {:else}
+    {#if pending}<p role="status">Working…</p>{/if}
   {/each}
 </div>
 

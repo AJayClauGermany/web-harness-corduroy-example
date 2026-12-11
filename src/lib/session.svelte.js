@@ -40,6 +40,7 @@ export class Session {
   draft = $state("");
   events = $state([]);
   logRows = $state([]);
+  chatDebug = $state(false);
   showStreamedText = $state(true);
   inspectStreamDeltas = $state(false);
   token = $state("");

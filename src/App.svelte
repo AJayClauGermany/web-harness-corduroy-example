@@ -107,6 +107,12 @@
 
 <svelte:window onresize={readBoardColumns} />
 
+{#snippet chatDebugToggle()}
+  <label class="chat-debug" title="Show harness steps and session event links in chat">
+    <input type="checkbox" bind:checked={session.chatDebug} />Debug
+  </label>
+{/snippet}
+
 <header class="topbar">
   <div class="top-inner">
     <a class="brand" href="#workbench"
@@ -151,6 +157,7 @@
           <div class="panel-header">
             <span class={"icon-tile " + panel.color}><Icon name={panel.icon} size={18} /></span>
             <h2 id={"title-" + panel.id}>{panel.name}</h2>
+            {#if panel.id === "chat"}{@render chatDebugToggle()}{/if}
             <span class="panel-num">{String(i + 1).padStart(2, "0")}</span>
             {#if panel.id !== "extra"}<button
                 class="expand icon-btn"
@@ -189,6 +196,7 @@
           edit: "Edit file",
           agent: "Edit corduroy.toml",
         }[mode]}</b>
+    {#if expanded?.id === "chat"}{@render chatDebugToggle()}{/if}
     {#if expanded}
       <div class="panel-navigation" role="group" aria-label="Adjacent panels">
         {#each neighbors as { direction, target } (direction)}

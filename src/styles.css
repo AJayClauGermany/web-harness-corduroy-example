@@ -398,6 +398,16 @@ button:disabled:not(.send) {
   color: #68509b;
   font-weight: 600;
 }
+.chat-debug {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  font: 11px var(--mono);
+}
+.dialog-bar:has(.chat-debug) {
+  flex-wrap: wrap;
+}
 .chat-history {
   flex: 1;
   overflow: auto;

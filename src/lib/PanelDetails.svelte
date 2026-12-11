@@ -102,7 +102,7 @@
       ["Output limit per pass", session.settings.maxTokens ? session.settings.maxTokens + " tokens" : "Automatic"],
       ["Planning", session.settings.planBeforeActing ? "Enabled" : "Disabled"],
     ])}
-    {#if session.messages.length}
+    {#if session.chatDebug && session.messages.length}
       {@render activity("Recent chat events", session.logRows.filter((r) => r.event.source === "chat").slice(-5))}
     {/if}
   {:else if panel === "log"}
