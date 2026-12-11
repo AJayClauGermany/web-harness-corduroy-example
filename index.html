@@ -3,7 +3,17 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#f7f7ef" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      // Apply the saved palette before the workbench paints.
+      try {
+        const theme = localStorage.getItem("corduroy.theme");
+        if (theme === "light" || theme === "dark")
+          document.documentElement.style.colorScheme = theme;
+      } catch {
+        // Storage may be unavailable when opening the standalone page from disk.
+      }
+    </script>
     <title>Corduroy · Harness workbench</title>
     <link
       rel="icon"

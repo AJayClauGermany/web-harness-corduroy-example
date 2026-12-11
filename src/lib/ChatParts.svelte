@@ -61,23 +61,23 @@
   .step { min-width: 0; border: 1px solid var(--line); border-radius: 4px; background: var(--paper); }
   summary { display: flex; align-items: center; gap: 7px; padding: 5px 7px; cursor: pointer; list-style: none; }
   summary::-webkit-details-marker { display: none; }
-  summary:focus-visible { outline: 2px solid #7253c7; outline-offset: 1px; }
-  .step-icon { display: grid; place-items: center; flex: none; width: 22px; height: 22px; border: 1px solid var(--ink); border-radius: 3px; background: #ebf1e0; }
+  summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+  .step-icon { display: grid; place-items: center; flex: none; width: 22px; height: 22px; border: 1px solid var(--outline); border-radius: 3px; background: var(--green-surface); }
   .step-title { min-width: 0; font-size: 12px; font-weight: 650; overflow-wrap: anywhere; }
   .step-title code { display: block; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; font-weight: normal; }
   .step-status { margin-left: auto; font: 10px var(--mono); color: var(--muted); }
   .running .step-icon, .planning .step-icon { background: var(--purple); }
-  .failed .step-icon { background: #ffd0aa; }
+  .failed .step-icon { background: var(--peach); }
   .chevron { display: inline-flex; }
   details[open] .chevron { transform: rotate(90deg); }
   .step-body { border-top: 1px dotted var(--line); padding: 7px 9px; }
   .step-body p { margin: 0; }
   .step-body strong, .links button { font: 10px var(--mono); }
-  .step-body pre { max-height: 14em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 6px; margin: 4px 0; background: #f3f4ed; font-size: 11px; }
+  .step-body pre { max-height: 14em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 6px; margin: 4px 0; background: var(--code-bg); font-size: 11px; }
   .links { display: flex; gap: 10px; margin-top: 4px; }
   .links button { padding: 2px 0; text-decoration: underline; }
   @media (prefers-reduced-motion: no-preference) {
     .running .step-icon { animation: breathe 1.4s ease-in-out infinite alternate; }
-    @keyframes breathe { to { background: #f7f3ff; border-color: #90849f; } }
+    @keyframes breathe { to { background: var(--pulse); border-color: #90849f; } }
   }
 </style>

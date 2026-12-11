@@ -9,6 +9,17 @@
   import { panels, panelNeighbors, elapsed, stages } from "./lib/workbench.js";
   import { Session } from "./lib/session.svelte.js";
   let session = $state(new Session());
+  let theme = $state(globalThis.document?.documentElement.style.colorScheme || "system");
+  function changeTheme(value) {
+    theme = value;
+    document.documentElement.style.colorScheme = value === "system" ? "" : value;
+    try {
+      if (value === "system") localStorage.removeItem("corduroy.theme");
+      else localStorage.setItem("corduroy.theme", value);
+    } catch {
+      // The current page still uses the selected theme when storage is unavailable.
+    }
+  }
   let dialog = $state();
   let board = $state();
   let dialogTitle;
@@ -125,7 +136,14 @@
         onclick={() => open("guide")}><Icon name="book" size={16} />Field guide</button
       >
     </nav>
-    <div class="local-badge"><i class="dot green"></i>Local session</div>
+    <div class="top-actions">
+      <select class="theme-picker" aria-label="Color theme" value={theme} onchange={(event) => changeTheme(event.currentTarget.value)}>
+        <option value="system">System theme</option>
+        <option value="light">Light theme</option>
+        <option value="dark">Dark theme</option>
+      </select>
+      <div class="local-badge"><i class="dot green"></i>Local session</div>
+    </div>
   </div>
 </header>
 <main id="workbench">

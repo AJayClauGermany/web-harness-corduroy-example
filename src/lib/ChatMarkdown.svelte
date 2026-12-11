@@ -39,10 +39,10 @@
   .chat-markdown :global(:is(ul, ol)) { margin: 0; padding-left: 1.6em; }
   .chat-markdown :global(li + li), .chat-markdown :global(li > p + p) { margin-top: 0.2em; }
   .chat-markdown :global(blockquote) { margin: 0; padding-left: 0.75em; border-left: 3px solid var(--line); color: var(--muted); }
-  .chat-markdown :global(code) { font: 0.92em var(--mono); background: #f1f2eb; border-radius: 3px; padding: 0.1em 0.25em; }
-  .chat-markdown :global(pre) { margin: 0; padding: 8px; overflow-x: auto; white-space: pre; background: #f1f2eb; color: var(--ink); }
+  .chat-markdown :global(code) { font: 0.92em var(--mono); background: var(--code-bg); border-radius: 3px; padding: 0.1em 0.25em; }
+  .chat-markdown :global(pre) { margin: 0; padding: 8px; overflow-x: auto; white-space: pre; background: var(--code-bg); color: var(--ink); }
   .chat-markdown :global(pre code) { padding: 0; }
-  .chat-markdown :global(a) { color: #534081; text-decoration: underline; }
+  .chat-markdown :global(a) { color: var(--link); text-decoration: underline; }
   .chat-markdown :global(table) { border-collapse: collapse; font-size: inherit; }
   .chat-markdown :global(:is(th, td)) { border: 1px solid var(--line); padding: 3px 6px; }
 </style>
