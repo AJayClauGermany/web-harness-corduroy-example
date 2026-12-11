@@ -24,11 +24,13 @@ export async function runHarness(
   },
 ) {
   const deadline = max_seconds === undefined ? Infinity : performance.now() + max_seconds * 1000;
-  let written = 0;
   const history = request.messages.slice(1, -1);
   let input = encode({
     model,
     max_turns,
+    // The harness keeps both budgets between model requests and records why a run ended.
+    max_seconds,
+    max_output_tokens,
     system: request.messages[0].content,
     prompt: request.messages.at(-1).content,
     tools: workspaceTools,
@@ -94,25 +96,24 @@ export async function runHarness(
       }
       return { role, content: callStart + JSON.stringify(calls) + callEnd + content };
     });
-    if (max_output_tokens !== undefined && written >= max_output_tokens)
-      throw new Error("Run output limit reached (" + max_output_tokens + " tokens).");
     const modelRequest = {
       ...request,
       model: requestedModel,
       messages: [{ role: "system", content: system }, ...history, ...formatted],
       tools,
     };
-    // A deadline interrupts a pending provider call. A tool already in
-    // progress completes before the next request checks either run budget.
+    // The harness checks the time limit before each request; the browser has the timer
+    // that also interrupts a pending provider call at the deadline.
     const result = await generateBeforeDeadline(generate, modelRequest, signal, deadline);
     signal.throwIfAborted();
     if (max_output_tokens !== undefined) {
       if (!Number.isSafeInteger(result.outputTokens) || result.outputTokens < 0)
         throw new Error("The provider must report output token usage for max_output_tokens.");
-      written += result.outputTokens;
     }
     const reply = parseCompletion(typeof result === "string" ? result : result.text, modelType);
     for (const call of reply.calls) call.id = String(++callId);
+    if (Number.isSafeInteger(result.outputTokens))
+      reply.usage = { output_tokens: result.outputTokens };
     input = encode(reply);
     wasm.exports.supply_reply();
   }

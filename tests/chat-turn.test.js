@@ -69,7 +69,7 @@ test("streaming previews reconcile with native replies and repeated tool calls u
   );
   assert.equal(parts[2].output, "Tool failed: literal file contents");
   assert.equal(parts[2].status, "Done");
-  assert.equal(parts[3].output, "Tool failed: File missing");
+  assert.equal(parts[3].output, "File missing");
   assert.equal(parts[3].status, "Failed");
   for (const part of parts.filter((item) => item.kind !== "text")) assert.ok(part.endId > part.id);
 });

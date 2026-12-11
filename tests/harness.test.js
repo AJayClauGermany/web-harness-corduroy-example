@@ -139,6 +139,45 @@ test("tool errors return to the model and repeated calls hit Corduroy's turn lim
   assert.equal(requests, defaults.max_turns);
 });
 
+test("a refused tool call reaches the model and the journal as a failure, not a success", async () => {
+  const commits = [];
+  const answer = await runHarness(module, request, {
+    signal: new AbortController().signal,
+    execute: () => {
+      throw new Error("The active session journal is append-only: .corduroy/log.jsonl");
+    },
+    generate: ({ messages }) =>
+      messages.at(-1).role === "tool"
+        ? "Could not write it."
+        : wrapped('[write(path=".corduroy/log.jsonl", content="x")]'),
+    onCommit: (batch) => commits.push(batch),
+  });
+  assert.equal(answer, "Could not write it.");
+  const results = commits
+    .flat()
+    .filter((event) => event.topic === "tool/result")
+    .map((event) => JSON.parse(event.payload));
+  assert.equal(results.length, 1);
+  assert.equal(results[0].ok, false);
+  assert.equal(results[0].output, "The active session journal is append-only: .corduroy/log.jsonl");
+});
+
+test("a long tool result is cut by Corduroy to the tool's budget before the model sees it", async () => {
+  const long = "line of the log\n".repeat(1000);
+  let shown;
+  await runHarness(module, request, {
+    signal: new AbortController().signal,
+    execute: () => long,
+    generate: ({ messages }) => {
+      if (messages.at(-1).role !== "tool") return wrapped('[read(path="notes.md")]');
+      shown = messages.at(-1).content;
+      return "Read it.";
+    },
+  });
+  assert.ok(shown.length < long.length, "the whole result reached the model");
+  assert.match(shown, /\[cut: the first \d+ of 16000 bytes/);
+});
+
 test("Corduroy applies the configured budget to a single run, including its final answer", async () => {
   for (const max_turns of [0, 2, 7]) {
     let requests = 0;

@@ -1,17 +1,17 @@
 //! One single-threaded WebAssembly instance per workbench turn. The host polls
 //! the actual Corduroy run after each asynchronous browser model completion.
 use std::cell::RefCell;
-use std::collections::VecDeque;
 use std::future::{Future, poll_fn};
 use std::pin::Pin;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
+use std::time::Duration;
 
 use async_trait::async_trait;
-use corduroy_core::{
-    Event, EventStream, Log, LogError, Message, Role, ToolCall, ToolError, ToolSpec, tool_fn,
+use corduroy_core::{Event, EventStream, Log, LogError, Message, Role, ToolCall, ToolSpec};
+use corduroy_harness::{
+    Harness, ModelReply, ModelRequest, Provider, ProviderError, Status, Usage, errand,
 };
-use corduroy_harness::{Harness, ModelReply, ModelRequest, Provider, ProviderError, Status, Usage};
 use serde_json::{Value, json};
 
 #[link(wasm_import_module = "browser")]
@@ -89,7 +89,10 @@ impl Provider for BrowserModel {
                 ));
             }
         }
-        Ok(ModelReply::new(msg, Usage::default()))
+        // Token counts let the harness keep `max_output_tokens` itself.
+        let tokens = |key: &str| reply["usage"][key].as_u64();
+        let usage = Usage::new(tokens("input_tokens"), tokens("output_tokens"));
+        Ok(ModelReply::new(msg, usage))
     }
 }
 
@@ -110,18 +113,30 @@ impl Log for BrowserJournal {
     }
 }
 
+/// The signal prefix of the browser's workspace tools: each call waits for
+/// `workspace/<call id>`, which the harness brings once the browser has done the work.
+const WORKSPACE: &str = "workspace";
+
 async fn run(config: Value) -> Result<String, String> {
     let events = EventStream::new()
         .with_clock(|| unsafe { now_ms() } as u64)
         .with_log(BrowserJournal);
     let max_turns: u32 = serde_json::from_value(config["max_turns"].clone())
         .map_err(|_| "max_turns must be a whole number from 0 to 4294967295")?;
-    let harness = Harness::resume(Arc::new(BrowserModel), Arc::new(events))
+    let mut harness = Harness::resume(Arc::new(BrowserModel), Arc::new(events))
         .map_err(|e| e.to_string())?
         .with_system_prompt(config["system"].as_str().expect("system prompt"))
         .with_model(config["model"].as_str().ok_or("model must be a string")?)
         .with_max_turns(max_turns);
-    let pending = Arc::new(Mutex::new(VecDeque::new()));
+    // The harness keeps both run budgets: time between model requests, by the clock
+    // handed to the stream, and output from the token counts each reply reports.
+    if let Some(seconds) = config["max_seconds"].as_f64() {
+        let limit = Duration::try_from_secs_f64(seconds).map_err(|e| e.to_string())?;
+        harness = harness.with_time_limit(limit);
+    }
+    if let Some(tokens) = config["max_output_tokens"].as_u64() {
+        harness = harness.with_output_limit(tokens);
+    }
     for tool in config["tools"].as_array().expect("tool list") {
         let name = tool["name"].as_str().expect("tool name").to_owned();
         let spec = ToolSpec::new(
@@ -131,75 +146,44 @@ async fn run(config: Value) -> Result<String, String> {
         )
         .read_only(name == "read")
         .result(1024, corduroy_harness::core::Keep::Head);
-        let key = name.clone();
-        let pending = Arc::clone(&pending);
         harness
             .tools()
-            .insert(
-                key,
-                Arc::new(tool_fn(spec, move |args| {
-                    let args = serde_json::from_str::<Value>(args)
-                        .map_err(|e| ToolError::InvalidInput(e.to_string()))?;
-                    let call = corduroy_core::call::current()
-                        .and_then(|c| c.call)
-                        .ok_or_else(|| ToolError::Failed("missing tool call".into()))?;
-                    let signal = format!("workspace/{call}");
-                    if !corduroy_core::call::wait_for(&signal) {
-                        return Err(ToolError::Failed("could not wait for browser tool".into()));
-                    }
-                    let budget = corduroy_core::call::budget().map(|tokens| {
-                        corduroy_core::ResultBudget::new(tokens, corduroy_core::Keep::Head).bytes()
-                    });
-                    pending.lock().unwrap().push_back((
-                        signal,
-                        json!({"name":name,"arguments":args}),
-                        budget,
-                    ));
-                    Ok(String::new())
-                })),
-            )
+            .insert(name, errand::tool(spec, WORKSPACE))
             .map_err(|e| e.to_string())?;
     }
-    let mut outcome = harness
+    let outcome = harness
         .run(config["prompt"].as_str().expect("user prompt"))
         .await
         .map_err(|e| e.to_string())?;
-    // Supply signals in dispatch order, including when a model requests several
-    // tools in one turn. The native loop owns the turn count and result journal.
-    while let Status::Waiting { ref waits, .. } = outcome.status {
-        let task = pending.lock().unwrap().pop_front();
-        let Some((signal, request, budget)) = task else {
-            break;
-        };
-        let wait = waits
-            .iter()
-            .find(|w| w.signal == signal)
-            .ok_or("unexpected tool signal")?;
-        send(1, request);
-        let reply = browser_reply().await;
-        let mut output = match reply["error"].as_str() {
-            Some(error) => format!("Tool failed: {error}"),
-            None => reply["output"]
-                .as_str()
-                .ok_or("missing tool output")?
-                .to_owned(),
-        };
-        if let Some(bytes) = budget.filter(|bytes| output.len() > *bytes) {
-            let note = "\n[output truncated to tool result budget]";
-            let end = output.floor_char_boundary(bytes.saturating_sub(note.len()));
-            output.truncate(end);
-            output.push_str(note);
-        }
-        outcome = harness
-            .signal(&wait.session, &signal, &output)
-            .await
-            .map_err(|e| e.to_string())?;
-    }
+    // The browser does each tool call the model asks for, in the order asked; the harness
+    // records its trail, holds its result to the tool's budget and tells the model of a
+    // failure as an error.
+    let outcome = harness
+        .carry_out(WORKSPACE, outcome, |errand| async move {
+            let arguments = serde_json::from_str::<Value>(&errand.input)
+                .map_err(|e| format!("The tool input is not JSON: {e}"))?;
+            send(1, json!({"name": errand.tool, "arguments": arguments}));
+            let reply = browser_reply().await;
+            match reply["error"].as_str() {
+                Some(error) => Err(error.to_owned()),
+                None => reply["output"]
+                    .as_str()
+                    .map(ToOwned::to_owned)
+                    .ok_or_else(|| "missing tool output".to_owned()),
+            }
+        })
+        .await
+        .map_err(|e| e.to_string())?;
     match outcome.status {
-        Status::Finished { answer } => Ok(answer),
+        Status::Finished { answer } | Status::CutOff { answer } => Ok(answer),
         Status::TurnLimitReached => Err(format!(
             "{} ({max_turns}). Change Max model turns per run in Configuration.",
             outcome.status
+        )),
+        Status::TimeLimitReached => Err("Run time limit reached.".to_owned()),
+        Status::OutputLimitReached => Err(format!(
+            "Run output limit reached ({} tokens).",
+            config["max_output_tokens"]
         )),
         other => Err(other.to_string()),
     }
