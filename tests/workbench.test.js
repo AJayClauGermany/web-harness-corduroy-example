@@ -32,20 +32,14 @@ test("expanded views follow the board columns and stop at edges and the reserved
   assert.equal(destinations("viewer", 1).right, undefined);
 });
 
-test("context follows the selected file, configuration and successful chat history", () => {
+test("the prompt follows the selected file and configuration; history is the journal's", () => {
   const file = initialFiles()[1];
-  const history = [
-    { role: "shell", command: "!ls", content: "local diagnostics" },
-    { role: "user", content: "aborted earlier turn", failed: true },
-    { role: "assistant", content: "partial output", failed: true },
-    { role: "user", content: "Summarize my file." },
-  ];
-  const request = makeRequest(history, file, { ...defaults, maxTokens: 64, temperature: 0 });
-  assert.match(request.messages[0].content, /notes\.md/);
-  assert.ok(request.messages[0].content.includes(file.text));
-  assert.deepEqual(request.messages.slice(1), history.slice(-1));
-  assert.equal(request.max_tokens, 64);
-  assert.equal(request.temperature, 0);
-  const withoutFile = makeRequest(history, file, { ...defaults, attachFile: false });
-  assert.ok(!withoutFile.messages[0].content.includes(file.text));
+  const request = makeRequest(file, { ...defaults, maxTokens: 64, temperature: 0 });
+  assert.match(request.system, /notes\.md/);
+  assert.ok(request.system.includes(file.text));
+  assert.equal(Object.hasOwn(request, "messages"), false);
+  assert.equal(request.settings.max_tokens, 64);
+  assert.equal(request.settings.temperature, 0);
+  const withoutFile = makeRequest(file, { ...defaults, attachFile: false });
+  assert.ok(!withoutFile.system.includes(file.text));
 });

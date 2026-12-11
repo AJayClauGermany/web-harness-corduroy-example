@@ -2,7 +2,9 @@ import { defineConfig } from "vite-plus";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 
 export default defineConfig({
-  fmt: { ignorePatterns: [".codex/**", "harness-wasm/target/**"] },
+  // src/lib/corduroy/ is wasm-bindgen's output, written by scripts/corduroy-web.sh.
+  fmt: { ignorePatterns: [".codex/**", "src/lib/corduroy/**"] },
+  lint: { ignorePatterns: ["src/lib/corduroy/**"] },
   base: "./",
   worker: { format: "es" },
   plugins: [svelte()],

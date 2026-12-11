@@ -125,8 +125,7 @@
       <p>Corduroy allows {session.settings.max_turns} model requests per run. Each follow-up after a tool result uses another request. The optional planning pass shares the first request.</p>
     </section>
     {@render facts("Context limits", [
-      ["Chat messages including input", contextLimits.messages],
-      ["Text per message", number(contextLimits.messageUnits) + " UTF-16 units"],
+      ["Chat turns shown to the model, from the journal", contextLimits.turns],
       ["Selected file prefix", number(contextLimits.fileUnits) + " UTF-16 units"],
     ])}
     {@render activity("Recent configuration changes", session.logRows.filter((r) => r.event.source === "config").slice(-5))}

@@ -38,6 +38,15 @@ function splitThinking(content, streaming) {
   return segments;
 }
 
+// How a finished call stands: Failed where the call failed, and where it ran, what its tool
+// said its work came to. A command that exited 1 ran: it is shown as its exit status, not as
+// a failure (`returned`, a prototype of the harness's, X42).
+function standing(result) {
+  if (result.ok === false) return "Failed";
+  const code = result.returned?.code;
+  return code !== undefined && code !== 0 ? `Exit ${code}` : "Done";
+}
+
 // One projection per operator turn. Event IDs refer back to the append-only journal.
 export class ChatTurn {
   constructor(parts, modelType) {
@@ -95,14 +104,7 @@ export class ChatTurn {
         break;
       case "reasoning.start":
         this.raw = "<think>";
-        this.text(event.id, this.raw, true);
-        break;
-      case "stream.delta":
-        this.raw += event.detail;
-        this.text(event.id, visiblePrefix(this.raw, this.modelType), true);
-        break;
-      case "tool.error":
-        this.workspaceFailed = true;
+        this.text(this.request?.id ?? event.id, this.raw, true);
         break;
       case "plan.start":
         this.plan = this.add("plan", "Action plan", event, "Thinking");
@@ -126,6 +128,14 @@ export class ChatTurn {
     }
   }
 
+  // What Corduroy's live channel shows of the reply being written: a preview, never recorded.
+  // Pieces may arrive after the reply's message, which settles the preview; those are dropped.
+  live(shown) {
+    if (shown.type !== "text" || this.raw === undefined) return;
+    this.raw += shown.text;
+    this.text(this.request?.id, visiblePrefix(this.raw, this.modelType), true);
+  }
+
   endPending(event, status) {
     for (const part of this.parts) {
       if (["Running", "Thinking", "Queued"].includes(part.status)) this.settle(part, event, status);
@@ -146,6 +156,7 @@ export class ChatTurn {
         .join("\n");
       this.text(event.id, content, false);
       this.preview = [];
+      this.raw = undefined;
       this.settle(this.request, event);
     } else if (event.topic === "tool/call") {
       const part = this.add("tool", data.tool, event, "Queued");
@@ -157,10 +168,8 @@ export class ChatTurn {
       if (event.topic === "tool/start") {
         part.status = "Running";
       } else {
-        part.output = data.output ?? data.error;
-        const hostFailed = data.signal && this.workspaceFailed;
-        this.settle(part, event, data.ok === false || hostFailed ? "Failed" : "Done");
-        if (data.signal) this.workspaceFailed = false;
+        part.output = data.output;
+        this.settle(part, event, standing(data));
       }
     }
   }

@@ -20,10 +20,10 @@ test("the initialized TOML, provider controls and model request share their sett
   const large = setAgentScalar(initial, "max_tokens", 12288);
   assert.match(large, /^max_tokens = 12288 +#/m);
   const config = read(setAgentScalar(large, "temperature", 0));
-  const request = makeRequest([{ role: "user", content: "hello" }], null, config);
-  assert.equal(request.temperature, 0);
-  assert.equal(request.max_tokens, 12288);
-  assert.match(request.messages[0].content, /in \/workspace/);
+  const request = makeRequest(null, config);
+  assert.equal(request.settings.temperature, 0);
+  assert.equal(request.settings.max_tokens, 12288);
+  assert.match(request.system, /in \/workspace/);
   assert.equal(read(setAgentScalar(large, "max_tokens", undefined)).maxTokens, undefined);
   assert.equal(read(initial.replace("max_turns = 50", "")).max_turns, 25);
 });

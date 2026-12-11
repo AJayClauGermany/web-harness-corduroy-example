@@ -878,14 +878,6 @@ dialog::backdrop {
 .event-meta code {
   font-size: 11px;
 }
-.event-nav-option {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  margin-top: 10px;
-  font-size: 12px;
-  cursor: pointer;
-}
 .dialog-pad pre {
   max-height: 37vh;
   overflow: auto;
