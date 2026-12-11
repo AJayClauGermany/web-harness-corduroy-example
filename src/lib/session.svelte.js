@@ -41,6 +41,7 @@ export class Session {
   events = $state([]);
   logRows = $state([]);
   showStreamedText = $state(true);
+  inspectStreamDeltas = $state(false);
   token = $state("");
   runtime = $derived(this.agent.runtime);
   device = $state("");
@@ -157,7 +158,8 @@ export class Session {
   }
   adjacentEventId(id, direction) {
     for (let i = id - 1 + direction; i >= 0 && i < this.events.length; i += direction) {
-      if (this.showStreamedText || this.events[i].name !== "stream.delta") return this.events[i].id;
+      if (this.inspectStreamDeltas || this.events[i].name !== "stream.delta")
+        return this.events[i].id;
     }
   }
   selectFile(file) {
