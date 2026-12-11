@@ -4,6 +4,7 @@
   import Configuration from "./Configuration.svelte";
   import ModelFiles from "./ModelFiles.svelte";
   import ChatParts from "./ChatParts.svelte";
+  import ChatMarkdown from "./ChatMarkdown.svelte";
   import SessionLog from "./SessionLog.svelte";
   import { stages } from "./workbench.js";
   import { droppedFiles, weightSize } from "./local-model.js";
@@ -91,6 +92,8 @@
               pending={session.active && message === session.messages.at(-1)}
               {inspect}
             />
+          {:else if message.role === "assistant"}
+            <ChatMarkdown content={message.content} />
           {:else}
             <p>{message.content}</p>
           {/if}

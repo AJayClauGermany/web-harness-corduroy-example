@@ -1,4 +1,5 @@
 <script>
+  import ChatMarkdown from "./ChatMarkdown.svelte";
   import Icon from "./Icon.svelte";
 
   let { parts, inspect, debug = false, pending = false } = $props();
@@ -11,7 +12,7 @@
 <div class="turn-parts">
   {#each visibleParts as part (part)}
     {#if part.kind === "text"}
-      {#if part.content}<p>{part.content}</p>{/if}
+      {#if part.content}<ChatMarkdown content={part.content} streaming={pending && part === parts.at(-1)} />{/if}
     {:else if part.kind === "error" && !debug}
       <p class="error" role="alert">{part.title}</p>
     {:else}
@@ -34,8 +35,10 @@
             {#if part.output !== undefined}
               <strong>Result</strong><pre>{part.output === "" ? "(no output)" : part.output}</pre>
             {/if}
+          {:else if part.kind === "reasoning" || part.kind === "plan"}
+            <ChatMarkdown content={part.kind === "reasoning" ? part.content : part.detail} streaming={part.kind === "reasoning" && running} />
           {:else if part.kind !== "error"}
-            <p>{part.kind === "reasoning" ? part.content : part.detail}</p>
+            <p>{part.detail}</p>
           {/if}
           {#if debug}
             <div class="links">
