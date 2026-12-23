@@ -21,7 +21,7 @@ if [ "$have" != "$wanted" ]; then
   exit 1
 fi
 opt=(wasm-opt)
-command -v wasm-opt >/dev/null || opt=(npx --yes binaryen@123 wasm-opt)
+command -v wasm-opt >/dev/null || opt=(npx --yes -p binaryen@123 wasm-opt)
 
 # Built for size, as the page inlines it: the harness's own release profile is for speed.
 (cd "$harness" && CARGO_TARGET_DIR=$target CARGO_PROFILE_RELEASE_OPT_LEVEL=s \

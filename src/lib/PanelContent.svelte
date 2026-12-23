@@ -1,5 +1,4 @@
 <script>
-  import { tick } from "svelte";
   import Icon from "./Icon.svelte";
   import Configuration from "./Configuration.svelte";
   import ModelFiles from "./ModelFiles.svelte";
@@ -13,10 +12,32 @@
   let treeOpen = $state(true);
   let chatInput = $state();
   let dragging = $state(false);
+  let adding = $state({ name: "", value: "", host: "" });
+  let secretError = $state("");
+  function addSecret(event) {
+    event.preventDefault();
+    attempt(() => {
+      session.setSecret(adding.name.trim(), adding.value, adding.host);
+      adding = { name: "", value: "", host: "" };
+    });
+  }
+  function attempt(act) {
+    secretError = "";
+    try {
+      act();
+    } catch (error) {
+      secretError = error.message;
+    }
+  }
   function drop(event) {
     event.preventDefault();
     dragging = false;
     if (!session.active) session.importModel(() => droppedFiles(event.dataTransfer));
+  }
+  function key(event) {
+    if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+    event.preventDefault();
+    send();
   }
   function send() {
     if (!session.draft.trim() || session.active) return;
@@ -24,12 +45,17 @@
     session.draft = "";
     session.run(message);
   }
-  $effect.pre(() => {
+  // Follow the transcript while the reader is at its end, however late a reply is laid out.
+  $effect(() => {
     const viewport = history;
-    if (!viewport || !session.messages.length || !session.events.length) return;
-    // Follow transcript changes only while the reader is at the bottom.
-    if (viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 8)
-      tick().then(() => { viewport.scrollTop = viewport.scrollHeight; });
+    if (!viewport) return;
+    let following = true;
+    const place = () => { following = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 8; };
+    const grown = new MutationObserver(() => { if (following) viewport.scrollTop = viewport.scrollHeight; });
+    viewport.scrollTop = viewport.scrollHeight;
+    viewport.addEventListener("scroll", place);
+    grown.observe(viewport, { childList: true, characterData: true, subtree: true });
+    return () => { grown.disconnect(); viewport.removeEventListener("scroll", place); };
   });
 </script>
 
@@ -38,7 +64,7 @@
   <div class="file-tab">
     <Icon name="file" size={15} /><strong>{session.fileName}</strong><button
       class="icon-btn end"
-      aria-label="Edit selected file" title={session.file === session.journal ? "The live session journal is append-only" : "Edit selected file"} disabled={session.active || session.file === session.journal}
+      aria-label="Edit selected file" title={session.file === session.journal ? "The live session journal is append-only" : "Edit selected file"} disabled={session.active || session.file === session.journal || session.file.partial}
       onclick={() => open("edit")}><Icon name="edit" size={14} /></button
     >
   </div>
@@ -84,7 +110,7 @@
           <p><code>{message.command}</code></p>
           <p class:error={message.failed}><samp>{message.running ? "Running…" : message.content || "(no output)"}</samp></p>
         {:else}
-          <b>{message.role === "user" ? "You" : "Local model"}</b>
+          <b>{message.role === "user" ? "You" : message.model || "Local model"}</b>
           {#if message.parts}
             <ChatParts
               parts={message.parts}
@@ -109,14 +135,16 @@
       send();
     }}
   >
-    <input
+    <textarea
       bind:this={chatInput}
       aria-label="Message the harness"
       bind:value={session.draft}
-      maxlength="1000"
+      onkeydown={key}
+      rows={Math.min(6, session.draft.split("\n").length)}
+      maxlength="20000"
       placeholder="Message or !command…"
       disabled={session.active}
-    />
+    ></textarea>
     {#if session.active}
       <button
         type="button"
@@ -159,7 +187,7 @@
       {/each}
     </div>{/if}
   <div class="panel-foot">
-    <span>{session.files.length} files</span><span class="end">In memory</span>
+    <span>{session.files.length} files</span><span class="end" title="The session's shell">{session.shellState}</span>
   </div>
 {:else if panel === "harness"}
   <div class="core-body">
@@ -190,23 +218,63 @@
   </div>
 {:else if panel === "vault"}
   <div class="pad vault">
-    <div class="credential">
-      <div class="key-tile"><Icon name="key" size={23} /></div>
+    {#each session.secrets as secret (secret.name)}
+      <section class="secret" aria-label={"Secret " + secret.name}>
+        <div class="credential">
+          <div class="key-tile"><Icon name="key" size={23} /></div>
+          <div>
+            <b>{secret.name}</b>
+            <p>{secret.host ? `•••• for ${secret.host}, in this ${secret.remembered ? "browser" : "tab"}` : "No value"}</p>
+          </div>
+          {#if secret.host}
+            <button class="small-btn end" aria-label={"Forget " + secret.name} disabled={session.active} onclick={() => attempt(() => session.forgetSecret(secret.name))}>Forget</button>
+          {:else}
+            <button class="small-btn end" disabled={session.active} onclick={() => { adding = { name: secret.name, value: "", host: secret.name === "openrouter" ? "openrouter.ai" : "" }; }}>Set</button>
+          {/if}
+        </div>
+        {#if secret.host}
+          <label class="secret-mask">
+            <input type="checkbox" checked={secret.masked} disabled={session.active || session.shellKind !== "linux"}
+              onchange={(event) => { const allowed = event.currentTarget.checked; attempt(() => session.maskSecret(secret.name, allowed)); }} />
+            <span>Let the shell use it as <code>${secret.variable}</code>, masked</span>
+          </label>
+        {/if}
+      </section>
+    {/each}
+    <form class="secret-add" onsubmit={addSecret}>
+      <b>Set a secret</b>
+      <input aria-label="Secret name" placeholder="name, such as github_token" autocomplete="off" spellcheck="false" required bind:value={adding.name} disabled={session.active} />
+      <input aria-label="Host it goes to" placeholder="host, such as api.github.com" autocomplete="off" spellcheck="false" required bind:value={adding.host} disabled={session.active} />
       <div>
-        <b>Session token</b>
-        <p>{session.token ? "•••• •••• ••••" : "No token issued"}</p>
+        <input type="password" aria-label="Secret value" placeholder="value" autocomplete="off" required bind:value={adding.value} disabled={session.active} />
+        <button class="small-btn" disabled={session.active}>Keep</button>
       </div>
-    </div>
-    <p class="help-text">Issue a temporary credential for the browser harness.</p>
-    <button class="small-btn" disabled={session.active} onclick={() => session.toggleToken()}
-      ><Icon name={session.token ? "close" : "plus"} size={13} />{session.token
-        ? "Revoke token"
-        : "Issue token"}</button
-    >
+    </form>
+    {#if secretError}<p class="error" role="alert">{secretError}</p>{/if}
+    <p class="help-text">{session.shellKind === "linux" ? "Masked: programs find a stand-in. The page puts the value in on the way to its own host, and takes it out of the answer." : "Lending a secret to the shell needs Linux. This session has the simulated shell."}</p>
   </div>
-  <div class="panel-foot"><Icon name="lock" size={12} />Session only</div>
+  <div class="panel-foot"><Icon name="lock" size={12} />Each goes to its own host, and nowhere else</div>
 {:else if panel === "config"}
   <Configuration {session} {open} />
+{:else if panel === "model" && session.hosted}
+  {@const pass = session.passes.at(-1)}
+  <section class="pad model-body" aria-label="Model selection">
+    <div class="model-name">
+      <div class="model-tile"><Icon name="network" size={24} /></div>
+      <div>
+        <b>{session.modelName}</b>
+        <p>{new URL(session.hosted.baseUrl).host}{session.settings.context_tokens ? " · " + session.settings.context_tokens.toLocaleString() + " token context" : ""}</p>
+      </div>
+    </div>
+    <div class="model-actions">
+      <button class="small-btn" disabled={session.active} onclick={() => open("start")}><Icon name="sliders" size={12} />Change model</button>
+      <span>{pass?.outputTokens !== undefined && pass.seconds ? Math.round(pass.outputTokens / pass.seconds) + " tokens/s" : ""}</span>
+    </div>
+    {#if session.error}<div class="error">{session.error}</div>{/if}
+  </section>
+  <div class="panel-foot">
+    <i class={"dot " + (session.key || !session.hosted.secret ? "green" : "")}></i>{session.key || !session.hosted.secret ? "Connected" : "No API key"}<span class="end">{session.cost ? "$" + session.cost.toFixed(session.cost < 0.01 ? 5 : 3) + " this session" : "Hosted inference"}</span>
+  </div>
 {:else if panel === "model"}
   <section class="pad model-body" aria-label="Model selection" class:dragging
     ondragover={(event) => { event.preventDefault(); dragging = !session.active; }}
@@ -239,7 +307,7 @@
           ><Icon name="play" size={12} />{session.modelState === "Ready"
             ? "Model loaded"
             : "Load model"}</button
-        ><span>{session.chunks} chunks</span>
+        ><button class="small-btn" disabled={session.active} onclick={() => open("start")}>Change model</button>
       </div>{/if}
     <ModelFiles {session} />
     <small>or drop an ONNX model folder here</small>

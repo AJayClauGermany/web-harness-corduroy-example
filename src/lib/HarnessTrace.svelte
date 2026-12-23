@@ -16,12 +16,18 @@
     <p>Prompt tokens include the formatted messages and tool definitions sent in each pass.</p>
     {#each session.passes as pass, i}
       <div class="pass">
-        <div class="pass-heading"><b>{i + 1}. {pass.phase}</b><span>{pass.device === "wasm" ? "CPU" : "WebGPU"} · {pass.status}</span></div>
+        <div class="pass-heading"><b>{i + 1}. {pass.phase}</b><span>{pass.device === "hosted" ? pass.model : pass.device === "wasm" ? "CPU" : "WebGPU"} · {pass.status}</span></div>
         <div class="pass-counts">
-          <span><strong>{pass.inputTokens.toLocaleString()}</strong> prompt tokens</span>
+          <span><strong>{pass.inputTokens?.toLocaleString() ?? "—"}</strong> prompt tokens</span>
           <span><strong>{pass.outputTokens ?? "—"} / {pass.outputLimit}</strong> output tokens</span>
         </div>
-        {#if pass.contextWindow}
+        {#if pass.cost !== undefined || pass.seconds}
+          <div class="pass-counts">
+            <span><strong>${pass.cost?.toFixed(5) ?? "—"}</strong> cost</span>
+            <span><strong>{pass.seconds?.toFixed(1) ?? "—"}</strong> seconds</span>
+          </div>
+        {/if}
+        {#if pass.contextWindow && pass.inputTokens !== undefined}
           <div class="context-meter">
             <meter aria-label="Prompt tokens in context window" value={pass.inputTokens} max={pass.contextWindow}></meter>
             <span>Context window · {pass.contextWindow.toLocaleString()} tokens</span>

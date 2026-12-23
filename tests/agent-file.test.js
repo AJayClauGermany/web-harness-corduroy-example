@@ -163,7 +163,7 @@ test("structured edits address run, provider, named model and workbench fields",
     [["workbench", "runtime"], "wasm"],
     [["workbench", "plan_before_acting"], true],
     [["workbench", "attach_file"], false],
-    [["workbench", "require_token"], true],
+    [["workbench", "masked"], "openrouter"],
     [["workbench", "weight_variant"], "q4"],
   ];
   let text = initial;
@@ -178,7 +178,7 @@ test("structured edits address run, provider, named model and workbench fields",
   assert.equal(config.streaming, false);
   assert.equal(config.attachFile, false);
   assert.equal(config.planBeforeActing, true);
-  assert.equal(config.requireToken, true);
+  assert.deepEqual(config.masked, ["openrouter"]);
   assert.equal(config.max_seconds, 0);
   assert.equal(config.max_output_tokens, 32000);
   assert.equal(config.output_tokens, 8192);

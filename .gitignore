@@ -3,3 +3,4 @@
 /dist/
 
 /harness-wasm/target/
+/public/linux/

@@ -10,7 +10,7 @@ export const panels = [
   { id: "harness", name: "Corduroy harness", icon: "chip", color: "lime" },
   { id: "vault", name: "Credentials", icon: "key", color: "pink" },
   { id: "config", name: "Configuration", icon: "sliders", color: "purple" },
-  { id: "model", name: "Local model", icon: "cpu", color: "blue" },
+  { id: "model", name: "Model", icon: "cpu", color: "blue" },
   { id: "extra", name: "Expansion slot", icon: "box", color: "neutral" },
 ];
 
@@ -51,13 +51,33 @@ export const defaults = {
   temperature: 0.1,
   maxTokens: undefined,
   attachFile: true,
-  requireToken: false,
   planBeforeActing: false,
 };
 
 // The conversation is Corduroy's, read back from the journal; the small model is shown the
 // turns since the third last message, and at most this much of the selected file.
 export const contextLimits = { turns: 3, fileUnits: 1600 };
+
+/** The model type of every model behind an API, where one in the tab has its architecture. */
+export const hostedType = "hosted";
+
+/** How much of one tool result a model is shown: small models lose the thread in a long one. */
+export const resultTokens = { browser: 1024, hosted: 8192 };
+
+/** A request to a model behind an API, from Corduroy's own and the agent file's settings. */
+export function hostedBody(request, settings) {
+  const { maxTokens, output_tokens, temperature, streaming, hosted } = settings;
+  const most = Math.min(maxTokens ?? Infinity, output_tokens ?? Infinity);
+  return {
+    ...request,
+    ...(most < Infinity && { max_tokens: most }),
+    ...(temperature !== undefined && { temperature }),
+    ...(hosted.thinking && {
+      reasoning: hosted.thinking === "off" ? { enabled: false } : { effort: hosted.thinking },
+    }),
+    ...(streaming && { stream: true, stream_options: { include_usage: true } }),
+  };
+}
 
 export function attachmentText(file, settings) {
   return settings.attachFile && file ? file.text.slice(0, contextLimits.fileUnits) : "";
@@ -72,13 +92,17 @@ export function makeRequest(file, settings, modelType) {
     settings.attachFile && file
       ? "\nSelected workspace file: " + file.name + "\n" + attachmentText(file, settings)
       : "";
-  const prompt =
-    (settings.system || "").replaceAll("{workspace}", "/workspace") +
-    " " +
-    (modelType === "lfm3"
-      ? "To list files, use the bash tool with the command ls. "
-      : `To list files, call ${callStart}[bash(command="ls")]${callEnd}. `) +
-    "Wait for the tool result, then answer using its output.";
+  // The small models that run in the tab are told how a call is written. One behind an API
+  // is given its tools as its API takes them, and the agent file's prompt as it is.
+  const teaching =
+    modelType === hostedType
+      ? ""
+      : " " +
+        (modelType === "lfm3"
+          ? "To list files, use the bash tool with the command ls. "
+          : `To list files, call ${callStart}[bash(command="ls")]${callEnd}. `) +
+        "Wait for the tool result, then answer using its output.";
+  const prompt = (settings.system || "").replaceAll("{workspace}", "/workspace") + teaching;
   return {
     system: prompt + context,
     settings: {

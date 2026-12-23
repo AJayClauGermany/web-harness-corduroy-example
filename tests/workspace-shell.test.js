@@ -72,7 +72,7 @@ test("the adapter publishes changed nested files and returns both streams on a n
     { name: "bash", arguments: { command: "ls-la" } },
     controller.signal,
   );
-  assert.deepEqual(JSON.parse(output), { exitCode: 1, stdout: "partial", stderr: "failed" });
+  assert.deepEqual(output, { exitCode: 1, stdout: "partial", stderr: "failed" });
   assert.deepEqual(files, [{ name: "report/result.txt", text: "partial" }]);
 });
 
@@ -105,7 +105,7 @@ test(
           "mkdir -p report && grep -i corduroy README.md | head -n 1 > report/result.txt && cat report/result.txt",
       },
     });
-    const { exitCode, stdout, stderr } = JSON.parse(tools);
+    const { exitCode, stdout, stderr } = tools;
     assert.equal(exitCode, 0);
     assert.equal(stderr, "");
     assert.match(stdout, /Corduroy/);

@@ -1,7 +1,7 @@
 <script>
   import { attachmentText, contextLimits, elapsed, panels } from "./workbench.js";
   import { weightSize } from "./local-model.js";
-  import { workspaceTools } from "./workspace-tools.js";
+  import { toolsFor } from "./workspace-tools.js";
 
   let { panel, session, inspect } = $props();
   const bytes = (text) => new TextEncoder().encode(text).length;
@@ -64,7 +64,7 @@
     {/if}
     <section>
       <h3>Available tools</h3>
-      {#each workspaceTools as tool}
+      {#each toolsFor(session.shellKind) as tool}
         <div class="signature"><strong>{tool.name}</strong><code>({tool.parameters.required.join(", ")})</code></div>
       {/each}
     </section>
@@ -82,6 +82,7 @@
   {:else if panel === "files"}
     {@render facts("Workspace storage", [
       ["Files", session.files.length],
+      ["Shell", session.shellState],
       ["Total UTF-8 bytes", number(session.files.reduce((total, file) => total + bytes(file.text), 0))],
     ])}
     <section><h3>File sizes</h3>
@@ -113,8 +114,8 @@
   {:else if panel === "vault"}
     {@render facts("Credential scope", [
       ["Session", session.sessionId],
-      ["Required for chat and shell", session.settings.requireToken ? "Yes" : "No"],
-      ["Lifetime", "Current session"],
+      ["Kept", session.secrets.filter((s) => s.host).length],
+      ["Lent to the shell, masked", session.secrets.filter((s) => s.host && s.masked).map((s) => s.name).join(", ") || "None"],
     ])}
     {#if session.logRows.some((r) => r.event.source === "vault")}
       {@render activity("Recent credential events", session.logRows.filter((r) => r.event.source === "vault").slice(-5))}
@@ -125,10 +126,27 @@
       <p>Corduroy allows {session.settings.max_turns} model requests per run. Each follow-up after a tool result uses another request. The optional planning pass shares the first request.</p>
     </section>
     {@render facts("Context limits", [
-      ["Chat turns shown to the model, from the journal", contextLimits.turns],
+      ["Chat turns shown to the model, from the journal", session.hosted ? "All" : contextLimits.turns],
       ["Selected file prefix", number(contextLimits.fileUnits) + " UTF-16 units"],
     ])}
     {@render activity("Recent configuration changes", session.logRows.filter((r) => r.event.source === "config").slice(-5))}
+  {:else if panel === "model" && session.hosted}
+    {@render facts("Model", [
+      ["Model", session.modelName],
+      ["API", session.hosted.baseUrl],
+      ["Context window", session.settings.context_tokens ? number(session.settings.context_tokens) + " tokens" : "Unknown"],
+      ["Thinking", session.hosted.thinking ?? "Model default"],
+    ])}
+    {#if session.passes.length}
+      {@const pass = session.passes.at(-1)}
+      {@render facts("Latest model pass", [
+        ["Status", pass.status],
+        ["Prompt tokens", pass.inputTokens === undefined ? "—" : number(pass.inputTokens)],
+        ["Generated tokens", pass.outputTokens === undefined ? "—" : number(pass.outputTokens)],
+        ["Seconds", pass.seconds?.toFixed(1) ?? "—"],
+        ["Cost", pass.cost === undefined ? "—" : "$" + pass.cost.toFixed(5)],
+      ])}
+    {/if}
   {:else if panel === "model"}
     {@const local = session.localModel}
     {@render facts("Model files", [
@@ -163,7 +181,7 @@
     {#if session.passes.length}
       {@const pass = session.passes.at(-1)}
       {@render facts("Latest model pass", [
-        ["Model", pass.model], ["Phase", pass.phase], ["Status", pass.status], ["Prompt tokens", number(pass.inputTokens)],
+        ["Model", pass.model], ["Phase", pass.phase], ["Status", pass.status], ["Prompt tokens", number(pass.inputTokens ?? 0)],
         ["Generated tokens", pass.outputTokens ?? "—"],
         ...(pass.contextWindow ? [["Model context window", number(pass.contextWindow) + " tokens"]] : [])
       ])}

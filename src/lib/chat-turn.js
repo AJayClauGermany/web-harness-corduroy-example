@@ -101,6 +101,15 @@ export class ChatTurn {
         this.request = this.add("model", "Model request", event, "Running");
         this.preview = [];
         this.raw = "";
+        this.thinking = false;
+        break;
+      case "request.retry":
+        // Corduroy voids what was shown of the answer that failed.
+        for (const part of this.preview) this.parts.splice(this.parts.indexOf(part), 1);
+        this.endPending(event, "Retried");
+        this.request = this.add("model", "Asked again", event, "Running");
+        this.raw = "";
+        this.thinking = false;
         break;
       case "reasoning.start":
         this.raw = "<think>";
@@ -131,7 +140,12 @@ export class ChatTurn {
   // What Corduroy's live channel shows of the reply being written: a preview, never recorded.
   // Pieces may arrive after the reply's message, which settles the preview; those are dropped.
   live(shown) {
-    if (shown.type !== "text" || this.raw === undefined) return;
+    if (!["text", "thinking"].includes(shown.type) || this.raw === undefined) return;
+    // A model in the tab writes its reasoning into its text; an API gives it apart.
+    const thinking = shown.type === "thinking";
+    if (thinking !== this.thinking && (thinking || this.thinking))
+      this.raw += thinking ? "<think>" : "</think>";
+    this.thinking = thinking;
     this.raw += shown.text;
     this.text(this.request?.id, visiblePrefix(this.raw, this.modelType), true);
   }
@@ -150,10 +164,13 @@ export class ChatTurn {
     // The v4 journal keeps payloads as strings when JSON cannot round-trip exactly.
     const data = typeof event.payload === "string" ? JSON.parse(event.payload) : event.payload;
     if (event.topic === "message" && event.source === "agent") {
-      const content = data.parts
-        .filter((part) => part.type === "text")
-        .map((part) => part.text)
-        .join("\n");
+      const said = (type) =>
+        data.parts
+          .filter((part) => part.type === type && part.text)
+          .map((part) => part.text)
+          .join("\n");
+      const thought = said("thinking");
+      const content = (thought && "<think>" + thought + "</think>") + said("text");
       this.text(event.id, content, false);
       this.preview = [];
       this.raw = undefined;

@@ -1,6 +1,7 @@
 import init, { Agent } from "./corduroy/corduroy_web.js";
 import { callStart, callEnd, parseCompletion } from "./model-protocol.js";
-import { workspaceTools } from "./workspace-tools.js";
+import { toolsFor } from "./workspace-tools.js";
+import { withoutOldReasoning } from "./hosted-model.js";
 import { contextLimits } from "./workbench.js";
 import { WORKBENCH } from "./session-journal.js";
 
@@ -28,11 +29,12 @@ export function startCorduroy(wasm) {
 /**
  * The workspace's four tools as an extension's, each done by `execute(call)` as an errand:
  * one call at a time, in the order the model asked. Corduroy holds each result to its budget
- * and records a refusal as a failed call.
+ * and records a refusal as a failed call. `shell` is the session's (`linux`, or Just Bash),
+ * and `masked` lists the secrets it holds stand-ins for.
  */
-export function workspaceExtension(execute) {
+export function workspaceExtension(execute, { shell, masked, resultTokens = 1024 } = {}) {
   return {
-    tools: workspaceTools.map(({ name, description, parameters }) => ({
+    tools: toolsFor(shell, masked).map(({ name, description, parameters }) => ({
       name,
       description,
       inputSchema: parameters,
@@ -40,7 +42,7 @@ export function workspaceExtension(execute) {
       // Reading twice is reading once: after the agent is opened again over its events, a
       // read still waiting is made again; any other call fails, and the model is told.
       replaySafe: name === "read",
-      resultTokens: 1024,
+      resultTokens,
       keep: "head",
       errand: true,
       run: async (input) => reported(await execute({ name, arguments: input })),
@@ -90,10 +92,10 @@ export function agentOptions({ max_turns, max_seconds, max_output_tokens }) {
  * with the browser's model as its provider, the workbench's prompt and the workspace's tools.
  * `turn()` gives what the turn under way asks (see `workbenchProvider`) and its `system`.
  */
-export function workbenchAgent({ options, turn, execute, events, store }) {
+export function workbenchAgent({ options, turn, execute, events, store, tools }) {
   const agent = new Agent({ ...options, provider: workbenchProvider(turn), events, store });
   agent.extension(WORKBENCH, { prompt: () => turn()?.system });
-  agent.extension(WORKSPACE, workspaceExtension(execute));
+  agent.extension(WORKSPACE, workspaceExtension(execute, tools));
   return agent;
 }
 
@@ -139,18 +141,33 @@ function reply(result, modelType) {
   };
 }
 
+const noUsage = "The provider must report output token usage for max_output_tokens.";
+
 /**
  * The browser's model as Corduroy's provider. `turn()` gives what the turn under way asks of
  * it: `generate(request, signal, live)`, the `modelType`, the `settings` of the request
  * (temperature, budgets, planning prompt), the stop `signal`, the run's `deadline` (from
  * `performance.now()`) and whether each reply must say what it cost (`usage`).
+ * A model behind an API has `ask(request, signal, live)` in place of `generate`: it is given
+ * Corduroy's request as it is, the whole conversation with it, and gives the reply back in
+ * the same chat-completions shape.
  * `live.piece(text)` shows text as it is written, and `live.retry(error)` says the request
  * is made again: Corduroy records it and voids what was shown.
  */
 export function workbenchProvider(turn) {
   return {
     async complete(request, onPiece, onRetry) {
-      const { generate, modelType, settings, signal, deadline = Infinity, usage } = turn();
+      const { ask, generate, modelType, settings, signal, deadline = Infinity, usage } = turn();
+      const live = {
+        piece: (text, type = "text") => onPiece?.({ type, text }),
+        retry: (error) => onRetry?.(error),
+      };
+      if (ask) {
+        const whole = { ...request, messages: withoutOldReasoning(request.messages) };
+        const said = await beforeDeadline((stop) => ask(whole, stop, live), signal, deadline);
+        if (usage && !Number.isSafeInteger(said.usage?.completion_tokens)) throw new Error(noUsage);
+        return said;
+      }
       const [first, ...rest] = request.messages;
       const system = first?.role === "system" ? [first] : [];
       const conversation = first?.role === "system" ? rest : request.messages;
@@ -160,17 +177,12 @@ export function workbenchProvider(turn) {
         messages: [...system, ...recent(conversation).map((m) => formatted(m, modelType))],
         tools: (request.tools ?? []).map((tool) => tool.function),
       };
-      const live = {
-        piece: (text) => onPiece?.({ type: "text", text }),
-        retry: (error) => onRetry?.(error),
-      };
       const result = await beforeDeadline(
         (modelSignal) => generate(asked, modelSignal, live),
         signal,
         deadline,
       );
-      if (usage && !Number.isSafeInteger(result?.outputTokens))
-        throw new Error("The provider must report output token usage for max_output_tokens.");
+      if (usage && !Number.isSafeInteger(result?.outputTokens)) throw new Error(noUsage);
       return reply(result, modelType);
     },
   };

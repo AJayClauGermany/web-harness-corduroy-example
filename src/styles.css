@@ -495,7 +495,8 @@ button:disabled:not(.send) {
   border-radius: 4px;
   background: var(--paper);
 }
-.composer input {
+.composer textarea {
+  resize: none;
   min-width: 0;
   flex: 1;
   border: none;
@@ -773,6 +774,9 @@ button:disabled:not(.send) {
 .vault,
 .model-body {
   overflow: auto;
+}
+.model-name + .model-actions {
+  margin-top: 12px;
 }
 .runtime-select {
   display: flex;
@@ -1315,4 +1319,163 @@ dialog.panel-dialog[open] {
   font: 11px var(--mono);
   overflow-wrap: anywhere;
   cursor: pointer;
+}
+
+/* The start screen: where the model runs, which one, and the shell. */
+dialog:has(.start) {
+  width: min(680px, calc(100vw - 24px));
+}
+.start {
+  display: grid;
+  gap: 16px;
+}
+.start section {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+.start small,
+.start-models p {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.start-where {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.start-where legend {
+  margin-bottom: 8px;
+  font-weight: 700;
+}
+.start-where label,
+.start-models label {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+  padding: 10px;
+  border: 1.5px solid var(--line);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.start-where label.picked,
+.start-models label.picked {
+  border-color: var(--outline);
+  background: var(--green-selected);
+}
+.start-where span,
+.start-models span {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.start-models {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  max-height: 290px;
+  overflow-y: auto;
+  padding: 3px;
+}
+.start-models label {
+  padding: 7px 10px;
+  font-size: 13px;
+}
+.start-models label > small {
+  margin-left: auto;
+  text-align: right;
+  white-space: nowrap;
+}
+.start-models code {
+  color: var(--muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.start-key,
+.start-check,
+.start-shell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+}
+.start-paste,
+.start-paste div,
+.start-search {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  font-size: 13px;
+}
+.start-paste div {
+  flex-wrap: nowrap;
+}
+.start-paste input,
+.start-search input[type="search"] {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1.5px solid var(--outline);
+  border-radius: 5px;
+  background: var(--paper);
+}
+.start-shell select {
+  padding: 5px 8px;
+  border: 1.5px solid var(--outline);
+  border-radius: 5px;
+  background: var(--paper);
+}
+@media (max-width: 560px) {
+  .start-where {
+    grid-template-columns: 1fr;
+  }
+}
+
+.secret {
+  padding-bottom: 11px;
+  margin-bottom: 11px;
+  border-bottom: 1px dashed var(--line);
+}
+.secret .credential > div:nth-child(2) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.secret .end {
+  margin-left: auto;
+}
+.secret-mask {
+  display: flex;
+  gap: 7px;
+  align-items: baseline;
+  margin-top: 9px;
+  font-size: 12px;
+}
+.secret-mask code {
+  font: 11px var(--mono);
+}
+.secret-add {
+  display: grid;
+  gap: 7px;
+  font-size: 12px;
+}
+.secret-add div {
+  display: flex;
+  gap: 7px;
+}
+.secret-add input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1.5px solid var(--outline);
+  border-radius: 5px;
+  background: var(--paper);
+  font-size: 12px;
 }

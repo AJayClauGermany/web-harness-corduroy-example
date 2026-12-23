@@ -1,11 +1,13 @@
 <script>
-  import { tick } from "svelte";
+  import { onMount, tick } from "svelte";
   import Icon from "./lib/Icon.svelte";
   import Card from "./lib/ui/Card.svelte";
   import nativeAgentFile from "./lib/reference/ollama-init.toml.txt?raw";
   import HarnessTrace from "./lib/HarnessTrace.svelte";
   import PanelDetails from "./lib/PanelDetails.svelte";
   import PanelContent from "./lib/PanelContent.svelte";
+  import Start from "./lib/Start.svelte";
+  import { finishSignIn } from "./lib/openrouter.js";
   import { panels, panelNeighbors, elapsed, stages } from "./lib/workbench.js";
   import { Session } from "./lib/session.svelte.js";
   let session = $state(new Session());
@@ -19,6 +21,23 @@
     } catch {
       // The current page still uses the selected theme when storage is unavailable.
     }
+  }
+  // A page opens on the start screen, and so does one a person comes back to from OpenRouter.
+  onMount(async () => {
+    try {
+      const signedIn = await finishSignIn(location.href, sessionStorage);
+      if (signedIn) session.setKey(signedIn.key, signedIn.remember);
+    } catch (error) {
+      session.error = error.message;
+    }
+    if (new URLSearchParams(location.search).has("code"))
+      history.replaceState(null, "", location.pathname + location.hash);
+    await open("start");
+  });
+  async function begin() {
+    dialog.close();
+    await tick();
+    document.querySelector(".composer textarea")?.focus();
   }
   let dialog = $state();
   let board = $state();
@@ -103,15 +122,19 @@
     ],
     [
       "Send a message",
-      "The first turn loads your selected model. The default downloads LFM2.5-350M. It runs on WebGPU when available and can also use your CPU. Try asking it to write a file and count the lines with bash.",
+      "The model you chose at the start answers, through OpenRouter or in this tab. A model in the tab is downloaded with the first message. Try asking it to write a file and count the lines with bash.",
     ],
     [
       "Follow the turn",
       "The center panel follows input, context assembly, the model call, and streaming output. Select any event in Session log to inspect it and step through adjacent events.",
     ],
     [
+      "Lend the shell a key",
+      "In Credentials, let the shell use a key masked. Its programs find a stand-in, and the page puts the real value in only on the way to that key’s own host. Try !env, then a request to the host, and see each use in Session log.",
+    ],
+    [
       "Change one setting",
-      "Try the same prompt with a different temperature or turn off the file attachment. Enable the token requirement to see the local credential check before the provider call.",
+      "Try the same prompt with a different temperature or turn off the file attachment.",
     ],
   ];
 </script>
@@ -142,7 +165,7 @@
         <option value="light">Light theme</option>
         <option value="dark">Dark theme</option>
       </select>
-      <div class="local-badge"><i class="dot green"></i>Local session</div>
+      <button class="small-btn" disabled={session.active} onclick={() => open("start")}><Icon name="cpu" size={13} />{session.modelName}</button>
     </div>
   </div>
 </header>
@@ -153,7 +176,7 @@
         <Icon name="terminal" size={14} />Workspace <span>/</span> Playground
       </div>
       <h1>Harness workbench</h1>
-      <p>Explore how a local agent works, one event at a time.</p>
+      <p>Try an agent on any model, sandboxed in this tab, one event at a time.</p>
     </div>
     <button class="raised" disabled={session.active} onclick={() => open("new")}
       ><Icon name="plus" size={16} />New session</button
@@ -207,6 +230,7 @@
     <b id="dialog-title" tabindex="-1" bind:this={dialogTitle}
       >{expanded?.name ??
         {
+          start: "Start",
           event: "Event inspector",
           guide: "Field guide",
           new: "Start a new session",
@@ -272,11 +296,13 @@
         >
       </div>
     </div>
+  {:else if mode === "start"}
+    {#key session}<Start {session} {begin} />{/key}
   {:else if mode === "guide"}
     <div class="dialog-pad guide">
       <p>
-        This browser workbench runs a Corduroy turn using a workspace, an event log, and a local
-        model provider.
+        This browser workbench runs a Corduroy turn using a workspace, an event log, and a model
+        in this tab or behind an API.
       </p>
       <ol>
         {#each guide as [title, body]}<li>
@@ -290,12 +316,13 @@
     </div>
   {:else if mode === "new"}
     <div class="dialog-pad">
-      <p>Start with fresh chat, events, workspace files, credentials, and configuration. Your selected model and runtime carry over.</p>
+      <p>Start with fresh chat, events, workspace files, and configuration. Your model, API key and shell settings carry over, and Linux starts anew.</p>
       <div class="dialog-actions">
         <button class="small-btn" onclick={close}>Cancel</button><button
           class="raised"
           onclick={() => {
             session = new Session(session);
+            session.startShell();
             dialog.close();
           }}>Start session</button
         >

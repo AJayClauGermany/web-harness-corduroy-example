@@ -26,16 +26,24 @@ test("the workbench's own events are the workbench extension's, one commit a lin
   });
   recordWorkbench(agent, "files", "file.open", "line one\nline two", { stage: 1 });
 
-  const [version, opened, ...commits] = journal.text.trimEnd().split("\n").map(JSON.parse);
+  const [version, opened, backends, ...commits] = journal.text
+    .trimEnd()
+    .split("\n")
+    .map(JSON.parse);
   assert.deepEqual(version, { "corduroy-log": 4 });
   // The agent starts its main session as it opens: Corduroy's own first commit.
   assert.deepEqual(
     opened.map((event) => event.topic),
     ["session/start"],
   );
+  // Then the plugin that gives it its secrets, plugged in beside the loop.
+  assert.deepEqual(
+    backends.map(({ topic, payload }) => [topic, payload.plugin]),
+    [["plugin/activated", "corduroy-backends"]],
+  );
   assert.equal(commits.length, 2);
   const [started] = commits[0];
-  assert.equal(started.id, 2);
+  assert.equal(started.id, 3);
   assert.equal(started.source, "plugin:workbench");
   assert.equal(started.topic, "workbench/process/start");
   assert.equal(started.session, null);
@@ -46,7 +54,7 @@ test("the workbench's own events are the workbench extension's, one commit a lin
     payload: '{"program":"corduroy-workbench"}',
   });
   assert.equal(commits[1][0].payload.detail, "line one\nline two");
-  assert.deepEqual([...opened, ...commits.flat()], agent.events());
+  assert.deepEqual([...opened, ...backends, ...commits.flat()], agent.events());
 });
 
 test("the session log shows the workbench's events as recorded and Corduroy's by topic", () => {
