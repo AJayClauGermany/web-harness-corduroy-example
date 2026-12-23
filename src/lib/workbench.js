@@ -51,7 +51,6 @@ export const defaults = {
   temperature: 0.1,
   maxTokens: undefined,
   attachFile: true,
-  requireToken: false,
   planBeforeActing: false,
 };
 

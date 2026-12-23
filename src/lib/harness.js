@@ -29,11 +29,12 @@ export function startCorduroy(wasm) {
 /**
  * The workspace's four tools as an extension's, each done by `execute(call)` as an errand:
  * one call at a time, in the order the model asked. Corduroy holds each result to its budget
- * and records a refusal as a failed call. `shell` is the session's (`linux`, or Just Bash).
+ * and records a refusal as a failed call. `shell` is the session's (`linux`, or Just Bash),
+ * and `masked` lists the secrets it holds stand-ins for.
  */
-export function workspaceExtension(execute, { shell, resultTokens = 1024 } = {}) {
+export function workspaceExtension(execute, { shell, masked, resultTokens = 1024 } = {}) {
   return {
-    tools: toolsFor(shell).map(({ name, description, parameters }) => ({
+    tools: toolsFor(shell, masked).map(({ name, description, parameters }) => ({
       name,
       description,
       inputSchema: parameters,

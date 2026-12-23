@@ -2,6 +2,8 @@
 // this script: signing in, choosing a model, a busy model asked again, a command run in the
 // tab's Linux, and what the model is then sent.
 //
+// It then lends the key to the shell, masked, and tries to get it out.
+//
 //   pnpm build && node tests/browser.mjs [screenshot.png]
 //
 // Needs Playwright with Chromium. No request leaves the machine: the package archives are
@@ -81,6 +83,7 @@ const reasoning = [{ type: "reasoning.encrypted", data: "c2VjcmV0", id: "r1", in
 
 let challenge;
 const asked = [];
+const keyed = [];
 async function openRouter(route) {
   const request = route.request();
   const url = new URL(request.url());
@@ -129,6 +132,12 @@ async function openRouter(route) {
           { choices: [], usage: { prompt_tokens: 990, completion_tokens: 8, cost: 0.0001 } },
         ]),
       );
+    }
+    // Says back what it was sent, as a careless server might.
+    case "/api/v1/key": {
+      const { authorization } = request.headers();
+      keyed.push(authorization);
+      return route.fulfill(json({ data: { label: authorization } }));
     }
     default:
       return route.fulfill(json({}, 404));
@@ -195,6 +204,50 @@ try {
   assert.ok(!journal.includes(key), "the key is not in the journal");
   assert.match(await page.locator(".panel-model").innerText(), /\$0\.00030 this session/);
   if (process.argv[2]) await page.screenshot({ path: process.argv[2] });
+
+  // Lend the key to the shell: programs hold a stand-in, and only the right host gets the key.
+  const vault = page.locator(".panel-vault");
+  await vault.getByLabel(/OPENROUTER_API_KEY/).check();
+  const samps = page.locator(".chat-history samp");
+  const inShell = async (command) => {
+    const before = await samps.count();
+    await composer.fill("!" + command + "; echo ended");
+    await composer.press("Enter");
+    await samps.nth(before).getByText("ended").waitFor({ timeout: 30000 });
+    return samps.nth(before).innerText();
+  };
+  const get = 'wget -qO- -T 5 --header "Authorization: Bearer $OPENROUTER_API_KEY"';
+  const standIn = (await inShell("echo $OPENROUTER_API_KEY")).match(
+    /masked-openrouter-\w{24}/,
+  )?.[0];
+  assert.ok(standIn, "the shell has a stand-in");
+  const label = await inShell(get + " https://openrouter.ai/api/v1/key");
+  assert.deepEqual(keyed, ["Bearer " + key], "the host was sent the key");
+  assert.ok(label.includes("Bearer " + standIn), "and what it repeated was masked again");
+  // Ways it could get out: in the clear, to another host, where others read it, in an address.
+  await inShell(get + " http://openrouter.ai/api/v1/key");
+  await inShell(get + " https://example.com/");
+  await inShell(
+    'wget -qO- --header "X-Title: $OPENROUTER_API_KEY" https://openrouter.ai/api/v1/key',
+  );
+  await inShell('wget -qO- "https://openrouter.ai/api/v1/key?k=$OPENROUTER_API_KEY"');
+  assert.equal(keyed.length, 1, "none of them was sent");
+  const all = await inShell(
+    "env; cat .corduroy/log.jsonl; cat /proc/[0-9]*/environ 2>/dev/null; grep -rs sk-or- /workspace /home /root /tmp /etc /usr/local",
+  );
+  assert.ok(!all.includes(key) && all.includes(standIn), "the key is nowhere in the guest");
+  await page.locator(".panel-files").getByText(".corduroy/log.jsonl").click();
+  const kept = await page.locator(".panel-viewer .code-preview").innerText();
+  assert.match(kept, /workbench\/secret\/send/);
+  // The journal was printed above, so what it says is in it twice: count its own events.
+  const refusals = kept.match(/^.*"topic":"workbench\/secret\/refuse"/gm);
+  assert.equal(refusals.length, 3);
+  assert.ok(!kept.includes(key), "nor in the journal");
+  if (process.argv[2])
+    await page.screenshot({ path: process.argv[2].replace(/(\.png)?$/, "-key.png") });
+  await vault.getByLabel(/OPENROUTER_API_KEY/).uncheck();
+  assert.doesNotMatch(await inShell(get + " https://openrouter.ai/api/v1/key; env"), /masked-/);
+  assert.equal(keyed.length, 1);
 
   // A new session keeps the model and the key, and has a clean Linux.
   await page.getByRole("button", { name: "New session" }).click();

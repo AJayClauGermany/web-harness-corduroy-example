@@ -33,11 +33,11 @@ max_tokens = 16384 # most output per response, within the model's own limit
 [workbench] # browser host settings
 plan_before_acting = false
 attach_file = true
-require_token = false
 runtime = "auto"
 # weight_variant = "q4"      # omit to use the selected model's preferred variant
 shell = "auto" # linux, just-bash, or auto: Linux where the browser can run it
 packages = "bash git python3" # Alpine packages Linux starts with
+masked = "" # secrets the Linux shell may use without seeing them, such as "openrouter"
 network = "packages" # packages (Alpine, PyPI and npm archives, read only) or none
 
 # Native Corduroy options · reference only in the browser

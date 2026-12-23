@@ -114,8 +114,8 @@
   {:else if panel === "vault"}
     {@render facts("Credential scope", [
       ["Session", session.sessionId],
-      ["Required for chat and shell", session.settings.requireToken ? "Yes" : "No"],
-      ["Lifetime", "Current session"],
+      ["Kept", session.secrets.filter((s) => s.host).length],
+      ["Lent to the shell, masked", session.secrets.filter((s) => s.host && s.masked).map((s) => s.name).join(", ") || "None"],
     ])}
     {#if session.logRows.some((r) => r.event.source === "vault")}
       {@render activity("Recent credential events", session.logRows.filter((r) => r.event.source === "vault").slice(-5))}

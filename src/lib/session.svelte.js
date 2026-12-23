@@ -19,8 +19,11 @@ import LinuxWorker from "./linux-worker.js?worker&inline";
 import { askHosted, endpoint } from "./hosted-model.js";
 import { openRouter } from "./openrouter.js";
 import { browserKeys } from "./keys.js";
+import { standIn, variable } from "./masked.js";
 import { ChatTurn } from "./chat-turn.js";
 import { agentOptions, runTurn, workbenchAgent } from "./harness.js";
+
+const secretTable = (name) => `\n[secrets.${JSON.stringify(name)}]\n`;
 
 export class Session {
   files = $state(initialFiles());
@@ -38,7 +41,6 @@ export class Session {
   events = $state([]);
   logRows = $state([]);
   chatDebug = $state(false);
-  token = $state("");
   runtime = $derived(this.agent.runtime);
   device = $state("");
   localModel = $state.raw(null);
@@ -49,6 +51,9 @@ export class Session {
   modelType = $derived(this.hosted ? hostedType : this.localModel?.architecture);
   keys = browserKeys();
   key = $state.raw(undefined);
+  // The secrets by name, as the Credentials panel shows them: never with a value.
+  secrets = $state.raw([]);
+  standIns = new Map();
   cost = $state(0);
   // The session's shell: which it is, how it stands, and its Linux once started.
   shellKind = $state("just-bash");
@@ -134,14 +139,15 @@ export class Session {
     };
     for (const name of ["runtime", "weight_variant", "shell", "packages", "network"])
       set(["workbench", name], workbench[name]);
+    for (const name of Object.keys(document.secrets ?? {}))
+      if (name !== openRouter.secret) text += secretTable(name);
+    set(["workbench", "masked"], workbench.masked);
     const entry = providers[provider];
     if (entry.kind === "openai-compatible") {
       for (const [name, value] of Object.entries(entry))
         if (name !== "models") set(["providers", provider, name], value);
       for (const [name, value] of Object.entries(entry.models?.[model] ?? {}))
         set(["providers", provider, "models", model, name], value);
-      if (entry.secret !== undefined && entry.secret !== openRouter.secret)
-        text += "\n[secrets." + JSON.stringify(entry.secret) + "]\n";
       set(["workbench", "attach_file"], workbench.attach_file);
       set(["provider"], provider);
       set(["model"], model);
@@ -153,11 +159,12 @@ export class Session {
     const options = { ...agentOptions(this.settings), model: this.modelName };
     const tools = {
       shell: this.shellKind,
+      masked: this.maskedSecrets().map(({ variable, hosts }) => ({ variable, hosts })),
       resultTokens: this.hosted ? resultTokens.hosted : resultTokens.browser,
     };
-    const secret = this.hosted?.secret;
-    const keyHost = secret && this.keys.entry(secret)?.host;
-    return { options, tools, key: JSON.stringify([options, tools, secret, keyHost]) };
+    // Corduroy is given each secret the session may use, with the host it goes to.
+    const secrets = this.agent.secrets.map((name) => [name, this.keys.entry(name)?.host]);
+    return { options, tools, key: JSON.stringify([options, tools, secrets]) };
   }
   openHarness(events) {
     const { options, tools, key } = this.harnessOptions();
@@ -169,7 +176,7 @@ export class Session {
       execute: (call) => this.workspace.execute(call, this.controller?.signal),
       store: { commit: (batch) => (this.journal.text += journalCommit(batch)) },
     });
-    if (this.hosted?.secret) this.keys.register(harness, this.hosted.secret);
+    for (const name of this.agent.secrets) this.keys.register(harness, name);
     harness.subscribe("*", (event) => this.hear(event));
     harness.watch(null, (shown) => {
       if (shown.type !== "text" && shown.type !== "thinking") return;
@@ -213,6 +220,10 @@ export class Session {
       base: new URL("linux/", document.baseURI).href,
       packages,
       network,
+      masked: this.maskedSecrets(),
+      reveal: (name, url) => this.reveal(name, url),
+      onRefused: (why) =>
+        this.record("vault", "secret.refuse", "Kept back a request from the shell: " + why + "."),
       worker: new LinuxWorker({ type: "module" }),
       onProgress: (text) => (this.shellState = text),
       onLost: (why) => this.loseShell(guest, why),
@@ -255,25 +266,76 @@ export class Session {
     this.shellState = "Just Bash, a simulated shell";
     return Bash;
   }
-  // -- Models behind an API --
+  // -- Secrets --
   readKey() {
-    const name = this.hosted?.secret ?? openRouter.secret;
-    this.key = this.keys.entry(name);
+    this.key = this.keys.entry(this.hosted?.secret ?? openRouter.secret);
+    this.secrets = this.agent.secrets.map((name) => {
+      const { host, remembered } = this.keys.entry(name) ?? {};
+      const masked = this.settings.masked.includes(name);
+      return { name, host, remembered, masked, variable: variable(name) };
+    });
+  }
+  /** The secrets the shell holds stand-ins for, with what each is worth to it. */
+  maskedSecrets() {
+    return this.settings.masked.flatMap((name) => {
+      const host = this.keys.entry(name)?.host;
+      if (!host) return [];
+      if (!this.standIns.has(name)) this.standIns.set(name, standIn(name));
+      const standsIn = this.standIns.get(name);
+      return [{ name, variable: variable(name), hosts: [host], standIn: standsIn }];
+    });
+  }
+  /** What the secrets are, or who may use them, changed: tell Corduroy and the guest. */
+  secretsChanged() {
+    this.readKey();
+    this.reopenHarness();
+    this.guest?.mask(this.maskedSecrets());
+  }
+  /** A secret's value for a request of the shell's to `url`: Corduroy's to allow, and recorded. */
+  reveal(name, url) {
+    const value = this.harness.secretFor(name, url);
+    const { host, pathname } = new URL(url);
+    this.record("vault", "secret.send", `Sent the secret ${name} to ${host}, for the shell.`, {
+      payload: JSON.stringify({ secret: name, host, path: pathname }),
+    });
+    return value;
   }
   /** Keep a key for the provider in use, or for OpenRouter before one is chosen. */
   setKey(value, remember) {
     const name = this.hosted ? this.hosted.secret : openRouter.secret;
     if (!name) throw new Error("Name a secret for this provider in corduroy.toml first.");
     const host = this.hosted ? new URL(this.hosted.baseUrl).hostname : openRouter.host;
-    this.keys.set(name, value.trim(), host, remember);
-    this.readKey();
-    this.record("vault", "key.set", "Kept a key for " + host + (remember ? "." : " in this tab."));
+    this.setSecret(name, value, host, remember);
   }
   forgetKey() {
-    this.keys.remove(this.hosted?.secret ?? openRouter.secret);
-    this.readKey();
-    this.record("vault", "key.forget", "Forgot the API key.");
+    this.forgetSecret(this.hosted?.secret ?? openRouter.secret);
   }
+  /** Keep a secret's value, to be sent to `host` alone. One that is new is added to the agent file. */
+  setSecret(name, value, host, remember = false) {
+    this.keys.set(name, value.trim(), host.trim().toLowerCase(), remember);
+    if (!this.agent.secrets.includes(name))
+      this.applyConfig(this.agentFile.text + secretTable(name), "Added the secret " + name + ".");
+    this.secretsChanged();
+    const where = remember ? "this browser" : "this tab";
+    this.record("vault", "secret.set", `Kept ${name} in ${where}, for ${host} alone.`);
+  }
+  forgetSecret(name) {
+    this.keys.remove(name);
+    this.secretsChanged();
+    this.record("vault", "secret.forget", "Forgot " + name + ".");
+  }
+  /** Let the shell use a secret, by a stand-in, or no longer. */
+  maskSecret(name, allowed) {
+    const others = this.settings.masked.filter((other) => other !== name);
+    const masked = (allowed ? [...others, name] : others).join(" ");
+    this.changeSetting(["workbench", "masked"], masked);
+    this.record(
+      "vault",
+      allowed ? "secret.mask" : "secret.unmask",
+      allowed ? `The shell may use ${name}, masked.` : `The shell no longer has ${name}.`,
+    );
+  }
+  // -- Models behind an API --
   /** Use one of OpenRouter's models (see `agentModels`) from the next message on. */
   useHosted({ id, context, output }) {
     const { provider } = openRouter;
@@ -401,7 +463,7 @@ export class Session {
       this.unloadModel();
     this.localModel = nextModel;
     this.agentFile.text = text;
-    this.readKey();
+    this.secretsChanged();
     if (!this.guest && !this.workspace.bash) this.shellKind = this.chosenShell();
     this.journal.name = next.logFilename;
     if (selectedJournal) this.selectedName = this.journal.name;
@@ -465,27 +527,6 @@ export class Session {
   changeRuntime(value) {
     this.changeSetting(["workbench", "runtime"], value);
   }
-  toggleToken() {
-    this.token = this.token ? "" : crypto.randomUUID();
-    this.record(
-      "vault",
-      this.token ? "credential.issue" : "credential.revoke",
-      "Updated the session-only token for the browser harness.",
-    );
-  }
-  checkCredential() {
-    if (!this.settings.requireToken) return;
-    this.record(
-      "vault",
-      "credential.check",
-      this.token ? "Session token accepted." : "Session token missing.",
-      {
-        stage: 1,
-      },
-    );
-    if (!this.token)
-      throw new Error("Issue a session token in Credentials, then send your message again.");
-  }
   async runShell(input, signal) {
     const command = input.slice(1).trimStart();
     const call = { name: "bash", arguments: { command } };
@@ -500,7 +541,6 @@ export class Session {
     let result;
     try {
       if (!command) throw new Error("Enter a command after !, for example !ls.");
-      this.checkCredential();
       this.record("chat", "shell.command", input, { payload: JSON.stringify(call) });
       result = await this.workspace.shell(command, signal);
       message.failed = result.exitCode !== 0;
@@ -596,7 +636,6 @@ export class Session {
           : "Assembled conversation history.",
         { stage: 1 },
       );
-      this.checkCredential();
       if (this.hosted?.secret && !this.key)
         throw new Error("Connect OpenRouter, or enter this provider's API key, under Credentials.");
       this.stage = 2;

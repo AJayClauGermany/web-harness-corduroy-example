@@ -22,10 +22,19 @@ export class Linux {
   calls = new Map();
   next = 1;
 
-  constructor({ base, packages = [], network = true, worker, onProgress, onLost }) {
+  /**
+   * `masked` lists the secrets programs hold stand-ins for (`{ name, variable, standIn, hosts }`,
+   * see masked.js), and `reveal(name, url)` gives the value of one for a request to `url`, or
+   * throws. `onRefused(why)` hears of each request that was not sent.
+   */
+  constructor({ base, packages = [], network = true, masked = [], worker, ...hooks }) {
+    const { reveal, onProgress, onLost, onRefused } = hooks;
     this.onLost = onLost;
     this.worker = worker;
+    this.masked = masked;
     worker.onmessage = ({ data }) => {
+      if (data.type === "reveal") return this.answer(data, reveal);
+      if (data.type === "refused") return onRefused?.(data.why);
       if (data.type === "progress") return onProgress?.(data.text);
       if (data.type === "exited") return this.lose("Linux stopped. " + data.reason);
       const call = this.calls.get(data.id);
@@ -34,7 +43,31 @@ export class Linux {
       else call?.reject(new Error(data.error));
     };
     worker.onerror = (event) => this.lose(event.message || "Linux's worker stopped.");
-    this.ready = this.ask({ type: "boot", base, packages, network });
+    this.ready = this.ask({ type: "boot", base, packages, network, masked });
+  }
+
+  /** Change which secrets programs hold stand-ins for, from the next command and request on. */
+  mask(masked) {
+    this.masked = masked;
+    this.worker.postMessage({ type: "mask", masked });
+  }
+
+  // The worker asks for a value as a request goes out. Only a masked secret is its to ask for.
+  answer({ ref, name, url }, reveal) {
+    const said = { type: "revealed", ref };
+    try {
+      if (!this.masked.some((secret) => secret.name === name))
+        throw new Error(`the shell does not hold the secret \`${name}\``);
+      said.value = reveal(name, url);
+    } catch (error) {
+      said.error = error.message;
+    }
+    this.worker.postMessage(said);
+  }
+
+  /** The variables a command finds: each masked secret's stand-in. */
+  get env() {
+    return Object.fromEntries(this.masked.map(({ variable, standIn }) => [variable, standIn]));
   }
 
   ask(message) {
@@ -143,7 +176,7 @@ export function linuxShell(linux) {
       await this.ready;
       const { shell } = this.about;
       const { stdout, stderr, exitCode, ended } = await linux.run(
-        { file: shell, args: ["-c", command], cwd, limit: commandSeconds },
+        { file: shell, args: ["-c", command], cwd, env: linux.env, limit: commandSeconds },
         signal,
       );
       if (!ended) return { stdout, stderr, exitCode };

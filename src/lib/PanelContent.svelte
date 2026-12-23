@@ -12,15 +12,21 @@
   let treeOpen = $state(true);
   let chatInput = $state();
   let dragging = $state(false);
-  let pasted = $state("");
-  let keyError = $state("");
-  function keepKey(event) {
+  let adding = $state({ name: "", value: "", host: "" });
+  let secretError = $state("");
+  function addSecret(event) {
     event.preventDefault();
+    attempt(() => {
+      session.setSecret(adding.name.trim(), adding.value, adding.host);
+      adding = { name: "", value: "", host: "" };
+    });
+  }
+  function attempt(act) {
+    secretError = "";
     try {
-      session.setKey(pasted, false);
-      pasted = keyError = "";
+      act();
     } catch (error) {
-      keyError = error.message;
+      secretError = error.message;
     }
   }
   function drop(event) {
@@ -212,37 +218,42 @@
   </div>
 {:else if panel === "vault"}
   <div class="pad vault">
-    <div class="credential">
-      <div class="key-tile"><Icon name="key" size={23} /></div>
+    {#each session.secrets as secret (secret.name)}
+      <section class="secret" aria-label={"Secret " + secret.name}>
+        <div class="credential">
+          <div class="key-tile"><Icon name="key" size={23} /></div>
+          <div>
+            <b>{secret.name}</b>
+            <p>{secret.host ? `•••• for ${secret.host}, in this ${secret.remembered ? "browser" : "tab"}` : "No value"}</p>
+          </div>
+          {#if secret.host}
+            <button class="small-btn end" aria-label={"Forget " + secret.name} disabled={session.active} onclick={() => attempt(() => session.forgetSecret(secret.name))}>Forget</button>
+          {:else}
+            <button class="small-btn end" disabled={session.active} onclick={() => { adding = { name: secret.name, value: "", host: secret.name === "openrouter" ? "openrouter.ai" : "" }; }}>Set</button>
+          {/if}
+        </div>
+        {#if secret.host}
+          <label class="secret-mask">
+            <input type="checkbox" checked={secret.masked} disabled={session.active || session.shellKind !== "linux"}
+              onchange={(event) => { const allowed = event.currentTarget.checked; attempt(() => session.maskSecret(secret.name, allowed)); }} />
+            <span>Let the shell use it as <code>${secret.variable}</code>, masked</span>
+          </label>
+        {/if}
+      </section>
+    {/each}
+    <form class="secret-add" onsubmit={addSecret}>
+      <b>Set a secret</b>
+      <input aria-label="Secret name" placeholder="name, such as github_token" autocomplete="off" spellcheck="false" required bind:value={adding.name} disabled={session.active} />
+      <input aria-label="Host it goes to" placeholder="host, such as api.github.com" autocomplete="off" spellcheck="false" required bind:value={adding.host} disabled={session.active} />
       <div>
-        <b>Session token</b>
-        <p>{session.token ? "•••• •••• ••••" : "No token issued"}</p>
+        <input type="password" aria-label="Secret value" placeholder="value" autocomplete="off" required bind:value={adding.value} disabled={session.active} />
+        <button class="small-btn" disabled={session.active}>Keep</button>
       </div>
-    </div>
-    <p class="help-text">Issue a temporary credential for the browser harness.</p>
-    <button class="small-btn" disabled={session.active} onclick={() => session.toggleToken()}
-      ><Icon name={session.token ? "close" : "plus"} size={13} />{session.token
-        ? "Revoke token"
-        : "Issue token"}</button
-    >
-    <div class="credential">
-      <div class="key-tile"><Icon name="network" size={23} /></div>
-      <div>
-        <b>API key · {session.hosted ? new URL(session.hosted.baseUrl).host : "openrouter.ai"}</b>
-        <p>{session.key ? "•••• kept in this " + (session.key.remembered ? "browser" : "tab") : "No key"}</p>
-      </div>
-    </div>
-    {#if session.key}
-      <button class="small-btn" disabled={session.active} onclick={() => session.forgetKey()}><Icon name="close" size={13} />Forget key</button>
-    {:else}
-      <form class="start-paste" onsubmit={keepKey}>
-        <div><input type="password" aria-label="API key" autocomplete="off" required placeholder="API key" bind:value={pasted} disabled={session.active} />
-        <button class="small-btn" disabled={session.active}>Use key</button></div>
-      </form>
-      {#if keyError}<p class="error" role="alert">{keyError}</p>{/if}
-    {/if}
+    </form>
+    {#if secretError}<p class="error" role="alert">{secretError}</p>{/if}
+    <p class="help-text">{session.shellKind === "linux" ? "Masked: programs find a stand-in. The page puts the value in on the way to its own host, and takes it out of the answer." : "Lending a secret to the shell needs Linux. This session has the simulated shell."}</p>
   </div>
-  <div class="panel-foot"><Icon name="lock" size={12} />Sent only to its own host</div>
+  <div class="panel-foot"><Icon name="lock" size={12} />Each goes to its own host, and nowhere else</div>
 {:else if panel === "config"}
   <Configuration {session} {open} />
 {:else if panel === "model" && session.hosted}

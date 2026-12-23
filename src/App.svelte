@@ -129,8 +129,12 @@
       "The center panel follows input, context assembly, the model call, and streaming output. Select any event in Session log to inspect it and step through adjacent events.",
     ],
     [
+      "Lend the shell a key",
+      "In Credentials, let the shell use a key masked. Its programs find a stand-in, and the page puts the real value in only on the way to that key’s own host. Try !env, then a request to the host, and see each use in Session log.",
+    ],
+    [
       "Change one setting",
-      "Try the same prompt with a different temperature or turn off the file attachment. Enable the token requirement to see the local credential check before the provider call.",
+      "Try the same prompt with a different temperature or turn off the file attachment.",
     ],
   ];
 </script>
@@ -312,7 +316,7 @@
     </div>
   {:else if mode === "new"}
     <div class="dialog-pad">
-      <p>Start with fresh chat, events, workspace files, session token, and configuration. Your model, API key and shell settings carry over, and Linux starts anew.</p>
+      <p>Start with fresh chat, events, workspace files, and configuration. Your model, API key and shell settings carry over, and Linux starts anew.</p>
       <div class="dialog-actions">
         <button class="small-btn" onclick={close}>Cancel</button><button
           class="raised"

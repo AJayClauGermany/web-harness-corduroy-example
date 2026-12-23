@@ -2,7 +2,7 @@
   import { onMount, untrack } from "svelte";
   import Icon from "./Icon.svelte";
   import { linuxProblem } from "./linux.js";
-  import { fetchModels, price, signInUrl, startingSet } from "./openrouter.js";
+  import { fetchModels, openRouter, price, signInUrl, startingSet } from "./openrouter.js";
 
   let { session, begin } = $props();
   const id = $props.id();
@@ -23,6 +23,7 @@
     tab: session.turns > 0 && !session.hosted && !session.key,
     model: session.modelName,
     shell: session.settings.shell,
+    lend: session.settings.masked.includes(openRouter.secret),
   }));
   let where = $state(now.tab ? "tab" : "openrouter");
   let models = $state.raw([]);
@@ -34,6 +35,7 @@
   let pasted = $state("");
   let remember = $state(false);
   let shell = $state(now.shell);
+  let lend = $state(now.lend);
   let model = $derived(models.find((item) => item.id === chosen));
   let shellStarted = $derived(!!session.guest || !!session.workspace.bash);
 
@@ -81,6 +83,8 @@
       if (where === "tab") session.useLocal();
       else {
         session.useHosted(model);
+        if (lend !== session.settings.masked.includes(openRouter.secret))
+          session.maskSecret(openRouter.secret, lend);
         try {
           localStorage.setItem(lastChoice, chosen);
         } catch {
@@ -115,6 +119,9 @@
           <i class="dot green"></i>Connected. The key is kept in this {session.key.remembered ? "browser" : "tab"}.
           <button class="small-btn" onclick={() => session.forgetKey()}>Forget key</button>
         </p>
+        {#if !noLinux && shell !== "just-bash"}
+          <label class="start-check"><input type="checkbox" bind:checked={lend} />Let the shell use it too, masked: programs see a stand-in, and the key goes to OpenRouter alone</label>
+        {/if}
       {:else}
         {#if canReturn}
           <button class="raised" onclick={connect}><Icon name="key" size={15} />Connect OpenRouter</button>

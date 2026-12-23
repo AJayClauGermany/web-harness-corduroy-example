@@ -239,7 +239,7 @@ test("a key is handed out for its own host alone, and is forgotten when asked", 
   const tab = memory();
   const browser = memory();
   const keys = new Keys({ tab, browser });
-  keys.set("openrouter", "sk-1", "openrouter.ai", true);
+  keys.set("openrouter", "sk-first", "openrouter.ai", true);
   assert.equal(tab.kept.size, 0);
   const agent = workbenchAgent({
     options: agentOptions(defaults),
@@ -250,13 +250,13 @@ test("a key is handed out for its own host alone, and is forgotten when asked", 
   keys.register(agent, "openrouter");
   assert.equal(
     agent.secretFor("openrouter", "https://openrouter.ai/api/v1/chat/completions"),
-    "sk-1",
+    "sk-first",
   );
   assert.throws(() => agent.secretFor("openrouter", "https://elsewhere.test/v1"));
   assert.throws(() => agent.secretFor("openrouter", "http://openrouter.ai/api/v1"));
   // One kept for the tab takes the remembered one's place.
-  keys.set("openrouter", "sk-2", "openrouter.ai");
-  assert.deepEqual([browser.kept.size, keys.entry("openrouter").value], [0, "sk-2"]);
+  keys.set("openrouter", "sk-second", "openrouter.ai");
+  assert.deepEqual([browser.kept.size, keys.entry("openrouter").value], [0, "sk-second"]);
   keys.remove("openrouter");
   assert.equal(keys.entry("openrouter"), undefined);
   assert.ok(!JSON.stringify(agent.events()).includes("sk-"));

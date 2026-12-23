@@ -18,7 +18,17 @@ const justBash =
 const linux =
   "Run a shell command in /workspace on Alpine Linux (aarch64). Each command starts in a new shell and may take " +
   commandSeconds +
-  " seconds. Add a program with `sudo apk add <package>`; pip and npm work once installed. No other network. Returns exitCode, stdout and stderr.";
+  " seconds. Add a program with `sudo apk add <package>`; pip and npm work once installed. ";
+const outcome = "Returns exitCode, stdout and stderr.";
+
+/** What the shell is told of its network: the archives alone, and where a masked secret goes. */
+function reach(masked) {
+  if (!masked.length) return "No other network. ";
+  const each = masked.map(
+    ({ variable, hosts }) => `$${variable} for https://${hosts.join(", https://")}`,
+  );
+  return `The only other hosts are those of its credentials: ${each.join("; ")}. Send one in an Authorization or API key header. Each variable holds a stand-in, which becomes the real value on its way to that host and nowhere else. `;
+}
 
 export const workspaceTools = [
   tool("read", "Read a text file in /workspace.", ["path"]),
@@ -31,11 +41,12 @@ export const workspaceTools = [
   tool("bash", justBash, ["command"]),
 ];
 
-/** The tools as the model is told of them: `bash` is what the session's shell is. */
-export const toolsFor = (shell) =>
-  shell === "linux"
-    ? workspaceTools.map((spec) => (spec.name === "bash" ? { ...spec, description: linux } : spec))
-    : workspaceTools;
+/** The tools as the model is told of them: `bash` is what the session's shell is and holds. */
+export function toolsFor(shell, masked = []) {
+  if (shell !== "linux") return workspaceTools;
+  const description = linux + reach(masked) + outcome;
+  return workspaceTools.map((spec) => (spec.name === "bash" ? { ...spec, description } : spec));
+}
 
 const root = "/workspace";
 

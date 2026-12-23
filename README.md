@@ -11,7 +11,7 @@ Serve `dist/` from any static host that uses HTTPS and answers range requests, a
 
 ## Use hosted models
 
-**Connect OpenRouter** sends you there to approve a key, and back. The page suggests a $5 limit and 30 days, which you can change. You can also paste a key. The key is kept in this tab until it closes, or in this browser if you ask to have it remembered. Corduroy hands it out for `https://openrouter.ai` alone, and it is never in the agent file, the workspace, the shell or the journal. **Credentials → Forget key** removes it.
+**Connect OpenRouter** sends you there to approve a key, and back. The page suggests a $5 limit and 30 days, which you can change. You can also paste a key. The key is kept in this tab until it closes, or in this browser if you ask to have it remembered. Corduroy hands it out for `https://openrouter.ai` alone, and it is never in the agent file, the workspace, the shell or the journal. **Credentials → Forget** removes it.
 
 The list opens with a starting set: one small or cheap model from each of ten families, several of them free, led by LFM3 1.7B, the model the harness was tuned with. A failure that all of them share is the harness's to fix. A failure of one is that model's. Search finds every model in the catalogue that takes tools. **New session** keeps the model and the key, so the same prompt can be tried on one model after another.
 
@@ -23,9 +23,31 @@ Any endpoint in the chat-completions shape works if it lets a web page call it. 
 
 `bash` runs in a real Linux: [unkernel](https://github.com/pithings/unkernel), a Linux kernel compiled to WebAssembly, with Alpine. It is about 18 MB, starts in under a second, and then installs bash, git and Python (10 to 20 seconds). `packages` under `[workbench]` chooses others. Programs are emulated, so heavy work is slow: `npm install` of one small package takes about 15 seconds.
 
-- **Network.** The guest reaches the Alpine, PyPI and npm archives, to read packages, and nothing else. `network = "none"` removes those too.
+- **Network.** The guest reaches the Alpine, PyPI and npm archives, to read packages, and the hosts of the [keys you lend it](#lend-the-shell-a-key). Nothing else. `network = "none"` removes the archives.
 - **Limits.** A command ends after 120 seconds, or with **Stop**, together with everything it started. Files over 64 KiB and binary files stay in the workspace, and the file panel only names them.
 - **Browsers.** It needs WebAssembly JSPI: Chrome or Edge 137, Firefox 153, or Safari 27. Elsewhere the page uses Just Bash, a simulated shell with no network and no other programs. **File system** says which is in use, and the journal records a fallback with its reason. `shell` under `[workbench]` can insist on either.
+
+## Lend the shell a key
+
+**Credentials** keeps secrets: a name, a value, and the one host the value goes to. Corduroy's own secret store decides each use, by the whole address of the request. By default the shell has none of them.
+
+Tick **Let the shell use it, masked** and programs find a stand-in in a variable, `$OPENROUTER_API_KEY` for `openrouter`. When a program sends the stand-in to the secret's host, the page puts the real value in on the way out, and takes it out of the answer if the host repeats it. To see it with your own key, for nothing:
+
+```text
+!echo $OPENROUTER_API_KEY
+!wget -qO- --header "Authorization: Bearer $OPENROUTER_API_KEY" https://openrouter.ai/api/v1/key
+!wget -qO- --header "Authorization: Bearer $OPENROUTER_API_KEY" https://example.com/
+```
+
+The first shows the stand-in, the second is answered with your key's limits, and the third finds no such host. **Session log** has a `secret.send` for each use and a `secret.refuse` for each request kept back.
+
+A value goes out only over HTTPS, only to its host, and only in a header that carries credentials (`Authorization`, `X-Api-Key` and the like, `git`'s and `curl -u`'s form included). In an address or another header the request is refused, since others may read those. In a body the stand-in stays a stand-in. A request with a value in it follows no redirect.
+
+What this does not do:
+
+- It hides the key, not what the key can do. The agent can spend it at its own host, and send that host anything in the workspace. Give the key a limit.
+- A host that repeats the key in another encoding is not caught.
+- The host has to let web pages call it, as OpenRouter and `api.github.com` do. github.com does not, so `git push` there does not work.
 
 ## Run a model in the tab
 
@@ -62,11 +84,11 @@ Every session starts with `/workspace/corduroy.toml`. Expand **Corduroy harness*
 | `[providers.main.models."<model>"]` | `context_tokens` and `output_tokens` supply model-specific budgets. The loaded model’s physical context bounds generation.                                                                                                                                                                                                                                                            |
 | `[secrets.<name>]`                  | Names a key the browser keeps. The table is empty: a value written here is refused.                                                                                                                                                                                                                                                                                                   |
 | `log`                               | Where the browser keeps this session’s live JSON Lines journal. The default is `{data}/log.jsonl`, which resolves to `/workspace/.corduroy/log.jsonl`.                                                                                                                                                                                                                                |
-| `[workbench]`                       | Browser-specific options for planning, attaching a file, requiring a session token, selecting the runtime, choosing a weight variant, and the shell with its `packages` and `network`. These controls write through to TOML.                                                                                                                                                          |
+| `[workbench]`                       | Browser-specific options for planning, attaching a file, the secrets lent to the shell (`masked`), selecting the runtime, choosing a weight variant, and the shell with its `packages` and `network`. These controls write through to TOML.                                                                                                                                           |
 
 **Max tokens per response** accepts a positive whole number. Clear it for **Automatic**. For example, a local model with a 32,768-token context and no declared output limit gets an 8,192-token response budget. An explicit `max_tokens` takes priority, followed by the model entry’s `output_tokens`, then the loaded model’s `max_new_tokens`. When none is set, the browser uses a quarter of the context with a 1,024-token floor, or 4,096 if the context is unknown. Each pass fits its output into the space left after tokenizing the messages and tools. **Corduroy harness → Model calls** shows that effective budget.
 
-The active file lists native-only options as commented examples, including other providers, kernels, MCP servers, extensions, add-ons, grants and experimental settings. Activating an unsupported key produces a validation error. The browser supplies its own shell and tools. File attachment, the optional planning pass, and the session-token check belong to the workbench. A valid manual shell edit also updates the configuration. Model tool calls cannot change the active agent file.
+The active file lists native-only options as commented examples, including other providers, kernels, MCP servers, extensions, add-ons, grants and experimental settings. Activating an unsupported key produces a validation error. The browser supplies its own shell and tools. File attachment and the optional planning pass belong to the workbench. A valid manual shell edit also updates the configuration. Model tool calls cannot change the active agent file.
 
 ## Inspect the session journal
 
@@ -85,7 +107,7 @@ Type `!ls -la` in chat to list the example files before loading the model. Try `
 1. Send `Create greeting.txt containing Hello from Corduroy. Use the write tool.`
 2. Select `greeting.txt` in **File system** to inspect the result. Try `Use bash to count the words in greeting.txt.`
 3. Open **Session log**. Inspect `workbench/request/send` to see the tool definitions and messages. Corduroy's `tool/start` and `tool/result` events trace execution. The next model request includes the result.
-4. Try **Require session token** in **Configuration** to inspect the workbench's local credential check. **Stop** cancels a download or generation. **New session** resets the workspace.
+4. **Stop** cancels a download or generation. **New session** resets the workspace.
 
 Expand **Corduroy harness** after a tool call to compare prompt and output token counts across passes in the latest turn. Select **Harness request** on a pass to inspect the messages and tool definitions Corduroy supplied. To keep a trace across a session reset, expand **Session log** and select **Download log (.json)**. The export includes every event.
 
@@ -101,8 +123,9 @@ Use Node.js 24 and pnpm 10.16.0. Run `pnpm install` followed by `pnpm dev` for d
 - `src/lib/harness.js` hooks the workbench into that `Agent`: the browser model as its provider, the agent file's run limits as its budgets, and the workspace tools as an extension. Each tool is marked `errand: true`, so the call waits in the journal while the browser does the work, and the agent carries the calls out one at a time and in order, records a thrown error as a failed call, and cuts a long result to the tool's budget. One agent serves the whole session; it is made again over the journal's events when the run limits change. `src/lib/workspace-tools.js` implements the workspace operations.
 - `src/lib/hosted-model.js` asks a model behind an API: streaming, retries, and reasoning sent back as it came. `src/lib/openrouter.js` holds the catalogue, the starting set and the sign-in, and `src/lib/keys.js` keeps the keys.
 - `src/lib/linux-worker.js` runs the guest in a worker and answers its requests to the package archives. `src/lib/linux.js` is the page's side of it, with the same shape as Just Bash.
+- `src/lib/masked.js` puts a secret's value in place of its stand-in, and back. `src/lib/guest-gateway.js` is the guest's way to the hosts of its secrets, and `src/lib/guest-tls.js` the page's end of HTTPS for it: a TLS 1.3 server with certificates that only the guest trusts. It protects nothing, since both ends are in the tab. The browser's own HTTPS carries the request on.
 - `src/lib/model-worker.js` uses Transformers.js 4.0.0 for the default and 4.3.2 for local ONNX imports in a dedicated worker. `src/lib/model-protocol.js` decodes tool calls as data.
-- `pnpm test` exercises the compiled harness with a scripted provider, including tool dispatch, follow-up requests, cancellation and turn limits. `node tests/browser.mjs` drives the built page in Chromium from the start screen to an answer, with OpenRouter played by the test. It needs Playwright, and is not part of the workflow. `pnpm check` runs the repository's format, lint and Svelte checks.
+- `pnpm test` exercises the compiled harness with a scripted provider, including tool dispatch, follow-up requests, cancellation and turn limits. `node tests/browser.mjs` drives the built page in Chromium from the start screen to an answer, with OpenRouter played by the test, then lends the shell a key and tries to get it out. It needs Playwright, and is not part of the workflow. `pnpm check` runs the repository's format, lint and Svelte checks.
 
 ### Publish to GitHub Pages
 

@@ -3,7 +3,9 @@
 //
 // Nothing of the computer is in reach. The guest has its own files, in memory, and no network
 // but this: plain HTTP to the package archives below, answered here with the browser's fetch,
-// reading only. Everything else has no address.
+// reading only, and the hosts of the secrets the person lets the shell use (guest-gateway.js).
+// Everything else has no address.
+import { guestGateway } from "./guest-gateway.js";
 
 const alpineMirrors = [
   // Of Alpine's mirrors, those that let a web page read them. apk checks what it gets against
@@ -92,28 +94,59 @@ disable-pip-version-check = true
 END
 printf 'registry=http://registry.npmjs.org/\\naudit=false\\nfund=false\\nupdate-notifier=false\\n' |
   tee /root/.npmrc >/home/user/.npmrc
+mkdir -p /usr/local/share/ca-certificates
+printf '%s' "$1" | tee /usr/local/share/ca-certificates/corduroy.crt >>/etc/ssl/certs/ca-certificates.crt
 cd /usr/lib/kw/bin && rm -f node npm npx bun bunx uv uvx claude opencode fx
 mkdir -p /workspace && chown user: /workspace
 uname -sr; cat /etc/alpine-release
 `;
 
+// Programs with a list of authorities of their own are pointed to the guest's.
+const trust = {
+  NODE_EXTRA_CA_CERTS: "/usr/local/share/ca-certificates/corduroy.crt",
+  REQUESTS_CA_BUNDLE: "/etc/ssl/certs/ca-certificates.crt",
+  SSL_CERT_FILE: "/etc/ssl/certs/ca-certificates.crt",
+};
+
 let vm;
 const running = new Map();
+
+let masked = [];
+const asked = new Map();
+/** Ask the page for a secret's value for a request to `url`. It is held for that request only. */
+function reveal(name, url) {
+  const ref = crypto.randomUUID();
+  return new Promise((resolve, reject) => {
+    asked.set(ref, { resolve, reject });
+    postMessage({ type: "reveal", ref, name, url });
+  });
+}
+function revealed({ ref, value, error }) {
+  const { resolve, reject } = asked.get(ref);
+  asked.delete(ref);
+  if (error === undefined) resolve(value);
+  else reject(new Error(error));
+}
 
 async function boot({ base, packages, network }) {
   const { createKernel, fetchRoutes } = await import(/* @vite-ignore */ base + "web.mjs");
   const routes = Object.fromEntries(
-    Object.entries(archives).map(([host, handler]) => [host, readOnly(handler)]),
+    Object.entries(network ? archives : {}).map(([host, handler]) => [host, readOnly(handler)]),
   );
+  const gateway = await guestGateway({
+    masked: () => masked,
+    reveal,
+    refused: (why) => postMessage({ type: "refused", why }),
+  });
   postMessage({ type: "progress", text: "Starting Linux…" });
   vm = await createKernel({
     distro: base + "alpine.erofs",
-    ...(network && { net: fetchRoutes(undefined, routes) }),
+    net: fetchRoutes(gateway.backend, routes),
   });
   vm.exited.then(({ reason }) => postMessage({ type: "exited", reason: String(reason ?? "") }));
   const root = (script, args = []) =>
     vm.exec("sh", ["-c", script, "sh", ...args], { user: "root" });
-  const [system, alpineRelease] = (await root(setup)).stdout.trim().split("\n");
+  const [system, alpineRelease] = (await root(setup, [gateway.pem])).stdout.trim().split("\n");
   let missing = "";
   if (network && packages.length) {
     postMessage({ type: "progress", text: "Installing " + packages.join(", ") + "…" });
@@ -128,9 +161,10 @@ async function boot({ base, packages, network }) {
  * Run a program. One with a `limit`, in seconds, is ended by it or by a stop together with
  * all it started, and what it wrote until then is still its output.
  */
-async function run(id, { file, args, cwd, input, user, limit, binary }) {
+async function run(id, { file, args, cwd, input, user, limit, binary, env }) {
   const options = {
     cwd,
+    env: { ...trust, ...env },
     input,
     user,
     encoding: binary ? "buffer" : "utf8",
@@ -165,10 +199,13 @@ const result = ({ stdout, stderr, exitCode, signal }) => ({
   exitCode: exitCode ?? 128 + signal,
 });
 
-globalThis.onmessage = async ({ data: { id, type, ...asked } }) => {
-  if (type === "end") return running.get(asked.of)?.("stop");
+globalThis.onmessage = async ({ data: { id, type, ...message } }) => {
+  if (type === "end") return running.get(message.of)?.("stop");
+  if (type === "revealed") return revealed(message);
+  if (message.masked) masked = message.masked;
+  if (type === "mask") return undefined;
   try {
-    const value = await (type === "boot" ? boot(asked) : run(id, asked));
+    const value = await (type === "boot" ? boot(message) : run(id, message));
     postMessage({ id, value });
   } catch (error) {
     postMessage({ id, error: error?.message ?? String(error) });

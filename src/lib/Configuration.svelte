@@ -110,7 +110,6 @@
     <code class="section-path">[workbench]</code>
     {@render choice(["workbench","plan_before_acting"], "Plan before acting", "Use a short planning pass before the first action. For a model in this tab only.", doc.workbench?.plan_before_acting, [["","Default · Off"],["true","On"],["false","Off"]])}
     {@render choice(["workbench","attach_file"], "Attach selected file", "Include the selected file’s text prefix in the next model request.", doc.workbench?.attach_file, [["","Default · On"],["true","On"],["false","Off"]])}
-    {@render choice(["workbench","require_token"], "Require session token", "Require a token from Credentials for chat and manual shell commands.", doc.workbench?.require_token, [["","Default · Off"],["true","On"],["false","Off"]])}
     {@render choice(["workbench","shell"], "Shell", "What bash runs in, from when the session’s shell starts.", doc.workbench?.shell, [["","Default · Automatic"],["auto","Automatic"],["linux","Linux"],["just-bash","Just Bash"]])}
     {@render choice(["workbench","network"], "Linux network", "Package archives only, or nothing at all, from when Linux starts.", doc.workbench?.network, [["","Default · Packages"],["packages","Packages"],["none","None"]])}
     {@render choice(["workbench","runtime"], "Runtime", "Auto tries WebGPU and falls back to CPU. Changing runtime releases the loaded model.", doc.workbench?.runtime, [["","Default · Auto"],["auto","Auto · WebGPU / CPU"],["wasm","CPU · WebAssembly"]])}

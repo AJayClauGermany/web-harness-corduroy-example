@@ -110,7 +110,7 @@ export function readAgentFile(text, modelName) {
     [
       "plan_before_acting",
       "attach_file",
-      "require_token",
+      "masked",
       "runtime",
       "weight_variant",
       "shell",
@@ -119,7 +119,7 @@ export function readAgentFile(text, modelName) {
     ],
     "workbench.",
   );
-  for (const key of ["plan_before_acting", "attach_file", "require_token"]) {
+  for (const key of ["plan_before_acting", "attach_file"]) {
     if (host[key] !== undefined && typeof host[key] !== "boolean")
       throw new Error("workbench." + key + " must be true or false.");
   }
@@ -139,6 +139,14 @@ export function readAgentFile(text, modelName) {
     throw new Error(
       "workbench.packages must be the names of Alpine packages, with spaces between.",
     );
+  const masked = host.masked ?? "";
+  if (typeof masked !== "string") throw new Error("workbench.masked must name secrets.");
+  const maskedNames = masked.split(" ").filter(Boolean);
+  for (const name of maskedNames)
+    if (!Object.hasOwn(secrets, name))
+      throw new Error(
+        `workbench.masked names ${JSON.stringify(name)}, which has no [secrets] entry.`,
+      );
   const provider = providers[doc.provider];
   return {
     document: doc,
@@ -146,7 +154,9 @@ export function readAgentFile(text, modelName) {
     logFilename: logFilename(doc.log),
     planBeforeActing: host.plan_before_acting ?? false,
     attachFile: host.attach_file ?? true,
-    requireToken: host.require_token ?? false,
+    secrets: Object.keys(secrets),
+    // The secrets the shell holds stand-ins for.
+    masked: [...new Set(maskedNames)],
     runtime: host.runtime ?? "auto",
     weightVariant: host.weight_variant,
     shell: host.shell ?? "auto",

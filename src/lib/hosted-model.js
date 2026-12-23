@@ -57,7 +57,9 @@ async function once({ url, key, headers, body, signal, live, fetch }) {
     throw Object.assign(new Error(why, { cause }), { again: true });
   }
   if (!response.ok) {
-    const said = await response.text();
+    // What is said of a refusal is recorded, so a key that is repeated in it is taken out.
+    const all = await response.text();
+    const said = secret ? all.replaceAll(secret, "[key]") : all;
     throw refused(response.status, parsed(said)?.error, said, response.headers.get("retry-after"));
   }
   if (!response.headers.get("content-type")?.includes("text/event-stream")) {
