@@ -7,6 +7,8 @@ export const defaultSystem =
   "You are the local assistant in the Corduroy workbench. Use tools to carry out requests in {workspace}.";
 export const initialTurns = 50;
 const uint32 = 4294967295;
+const thinking = ["off", "low", "medium", "high", "max"];
+export const initialPackages = "bash git python3";
 
 function table(value, path) {
   if (!value || Object.prototype.toString.call(value) !== "[object Object]")
@@ -26,6 +28,18 @@ function integer(value, path, min = 0, max = Number.MAX_SAFE_INTEGER) {
     throw new Error(`${path} must be a whole number from ${min} to ${max}.`);
 }
 
+function checkAddress(value, path) {
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error(path + " must be the address of an API.");
+  }
+  const here = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && here))
+    throw new Error(path + " must use HTTPS, or HTTP to this computer.");
+}
+
 export function readAgentFile(text, modelName) {
   const doc = parse(text);
   keys(doc, [
@@ -38,25 +52,43 @@ export function readAgentFile(text, modelName) {
     "max_seconds",
     "max_output_tokens",
     "providers",
+    "secrets",
   ]);
-  const available = Array.isArray(modelName) ? modelName : [modelName];
-  if (!available.includes(doc.model))
-    throw new Error(
-      `Import the model files in Configuration or choose ${available.map((name) => JSON.stringify(name)).join(" or ")}.`,
-    );
   if (typeof doc.provider !== "string" || !Object.hasOwn(doc.providers ?? {}, doc.provider))
     throw new Error("provider must name an entry in [providers].");
   if (doc.system !== undefined && typeof doc.system !== "string")
     throw new Error("system must be a string.");
+  const hosted = doc.providers[doc.provider]?.kind === "openai-compatible";
+  const available = Array.isArray(modelName) ? modelName : [modelName];
+  if (hosted ? typeof doc.model !== "string" || !doc.model.trim() : !available.includes(doc.model))
+    throw new Error(
+      hosted
+        ? "model must name one of the provider's models."
+        : `Import the model files in Configuration or choose ${available.map((name) => JSON.stringify(name)).join(" or ")}.`,
+    );
+  // A secret is only named here. Its value is the browser's to keep, as the keyring is the
+  // native harness's, so an entry has nothing else to say.
+  const secrets = table(doc.secrets ?? {}, "secrets");
+  for (const [name, entry] of Object.entries(secrets)) keys(entry, [], `secrets.${name}.`);
   integer(doc.max_turns, "max_turns", 0, uint32);
   integer(doc.max_seconds, "max_seconds");
   integer(doc.max_output_tokens, "max_output_tokens");
   const providers = table(doc.providers, "providers");
   for (const [name, entry] of Object.entries(providers)) {
     const path = `providers.${name}.`;
-    keys(entry, ["kind", "max_tokens", "temperature", "streaming", "models"], path);
-    if (entry.kind !== "browser")
-      throw new Error(`${path}kind must be "browser" for local inference.`);
+    const shared = ["kind", "max_tokens", "temperature", "streaming", "models"];
+    if (entry.kind === "openai-compatible") {
+      keys(entry, [...shared, "base_url", "secret", "thinking"], path);
+      checkAddress(entry.base_url, path + "base_url");
+      if (entry.secret !== undefined && !Object.hasOwn(secrets, entry.secret))
+        throw new Error(path + "secret must name an entry in [secrets].");
+      if (entry.thinking !== undefined && !thinking.includes(entry.thinking))
+        throw new Error(path + "thinking must be one of " + thinking.join(", ") + ".");
+    } else if (entry.kind === "browser") keys(entry, shared, path);
+    else
+      throw new Error(
+        `${path}kind must be "browser" (a model in this tab) or "openai-compatible" (a model behind an API).`,
+      );
     integer(entry.max_tokens, path + "max_tokens", 1, uint32);
     if (
       entry.temperature !== undefined &&
@@ -75,7 +107,16 @@ export function readAgentFile(text, modelName) {
   const host = doc.workbench ?? {};
   keys(
     host,
-    ["plan_before_acting", "attach_file", "require_token", "runtime", "weight_variant"],
+    [
+      "plan_before_acting",
+      "attach_file",
+      "require_token",
+      "runtime",
+      "weight_variant",
+      "shell",
+      "packages",
+      "network",
+    ],
     "workbench.",
   );
   for (const key of ["plan_before_acting", "attach_file", "require_token"]) {
@@ -86,6 +127,18 @@ export function readAgentFile(text, modelName) {
     throw new Error('workbench.runtime must be "auto" or "wasm".');
   if (host.weight_variant !== undefined && typeof host.weight_variant !== "string")
     throw new Error("workbench.weight_variant must name an available weight variant.");
+  if (host.shell !== undefined && !["auto", "linux", "just-bash"].includes(host.shell))
+    throw new Error('workbench.shell must be "auto", "linux" or "just-bash".');
+  if (host.network !== undefined && !["packages", "none"].includes(host.network))
+    throw new Error('workbench.network must be "packages" or "none".');
+  const packages = host.packages ?? initialPackages;
+  if (
+    typeof packages !== "string" ||
+    !/^[a-z0-9][a-z0-9+._-]*( +[a-z0-9][a-z0-9+._-]*)*$|^$/.test(packages.trim())
+  )
+    throw new Error(
+      "workbench.packages must be the names of Alpine packages, with spaces between.",
+    );
   const provider = providers[doc.provider];
   return {
     document: doc,
@@ -96,6 +149,13 @@ export function readAgentFile(text, modelName) {
     requireToken: host.require_token ?? false,
     runtime: host.runtime ?? "auto",
     weightVariant: host.weight_variant,
+    shell: host.shell ?? "auto",
+    packages: packages.split(" ").filter(Boolean),
+    network: (host.network ?? "packages") === "packages",
+    // A model behind an API, or nothing for one in this tab.
+    hosted: hosted
+      ? { baseUrl: provider.base_url, secret: provider.secret, thinking: provider.thinking }
+      : undefined,
     system: doc.system ?? "",
     max_turns: doc.max_turns ?? 25,
     max_seconds: doc.max_seconds,

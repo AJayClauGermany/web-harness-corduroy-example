@@ -4,13 +4,21 @@ import {
   attachmentText,
   contextLimits,
   defaultModelName,
+  hostedBody,
+  hostedType,
+  resultTokens,
 } from "./workbench.js";
 import { agentFilename, readAgentFile, setAgentScalar, setAgentModel } from "./agent-file.js";
 import { logHeader, journalCommit, logEvent, recordWorkbench } from "./session-journal.js";
 import initialAgentFile from "./corduroy.toml?raw";
 import { BrowserProvider } from "./provider.js";
 import { inspectLocalModel } from "./local-model.js";
-import { Workspace } from "./workspace-tools.js";
+import { loadBash, Workspace } from "./workspace-tools.js";
+import { Linux, linuxProblem, linuxShell } from "./linux.js";
+import LinuxWorker from "./linux-worker.js?worker&inline";
+import { askHosted, endpoint } from "./hosted-model.js";
+import { openRouter } from "./openrouter.js";
+import { browserKeys } from "./keys.js";
 import { ChatTurn } from "./chat-turn.js";
 import { agentOptions, runTurn, workbenchAgent } from "./harness.js";
 
@@ -18,7 +26,7 @@ export class Session {
   files = $state(initialFiles());
   workspace;
   agentFile = $state({ name: agentFilename, text: "" });
-  agent = $derived(readAgentFile(this.agentFile.text, this.modelName));
+  agent = $derived(readAgentFile(this.agentFile.text, this.localName));
   selectedName = $state("README.md");
   file = $derived(this.files.find((file) => file.name === this.selectedName) ?? this.files[0]);
   fileName = $derived(this.file?.name ?? "");
@@ -34,7 +42,18 @@ export class Session {
   runtime = $derived(this.agent.runtime);
   device = $state("");
   localModel = $state.raw(null);
-  modelName = $derived(this.localModel?.name ?? defaultModelName);
+  localName = $derived(this.localModel?.name ?? defaultModelName);
+  // The model in use: one behind an API as the agent file names it, or the one in this tab.
+  hosted = $derived(this.agent.hosted);
+  modelName = $derived(this.agent.document.model);
+  modelType = $derived(this.hosted ? hostedType : this.localModel?.architecture);
+  keys = browserKeys();
+  key = $state.raw(undefined);
+  cost = $state(0);
+  // The session's shell: which it is, how it stands, and its Linux once started.
+  shellKind = $state("just-bash");
+  shellState = $state("Starts with the first command");
+  guest;
   variant = $derived(
     this.localModel?.variants.find((item) => item.dtype === this.agent.weightVariant) ??
       this.localModel?.variants[0] ??
@@ -74,26 +93,16 @@ export class Session {
       this.device = previous.device;
       this.modelState = previous.modelState;
     }
-    this.agentFile.text = setAgentModel(initialAgentFile, defaultModelName, this.modelName);
-    if (previous) {
-      this.agentFile.text = setAgentScalar(
-        this.agentFile.text,
-        ["workbench", "runtime"],
-        previous.runtime,
-      );
-      if (previous.agent.weightVariant !== undefined)
-        this.agentFile.text = setAgentScalar(
-          this.agentFile.text,
-          ["workbench", "weight_variant"],
-          previous.agent.weightVariant,
-        );
-    }
+    this.agentFile.text = setAgentModel(initialAgentFile, defaultModelName, this.localName);
+    if (previous) this.carryOver(previous.agent.document);
+    this.shellKind = this.chosenShell();
+    this.readKey();
     this.journal.name = this.agent.logFilename;
     this.files.push(this.agentFile, this.journal);
     this.openHarness();
     this.workspace = new Workspace(
       this.files,
-      undefined,
+      () => this.loadShell(),
       {
         file: this.agentFile,
         apply: (text) => this.applyConfig(text),
@@ -116,23 +125,54 @@ export class Session {
     this.record("config", "config.load", "Applied the initial generation and context settings.");
     this.record("harness", "harness.ready", "Waiting for a chat message.");
   }
+  // A new session keeps the model and the shell the last one was set to.
+  carryOver(document) {
+    const { provider, model, providers, workbench = {} } = document;
+    let { text } = this.agentFile;
+    const set = (path, value) => {
+      if (value !== undefined) text = setAgentScalar(text, path, value);
+    };
+    for (const name of ["runtime", "weight_variant", "shell", "packages", "network"])
+      set(["workbench", name], workbench[name]);
+    const entry = providers[provider];
+    if (entry.kind === "openai-compatible") {
+      for (const [name, value] of Object.entries(entry))
+        if (name !== "models") set(["providers", provider, name], value);
+      for (const [name, value] of Object.entries(entry.models?.[model] ?? {}))
+        set(["providers", provider, "models", model, name], value);
+      if (entry.secret !== undefined && entry.secret !== openRouter.secret)
+        text += "\n[secrets." + JSON.stringify(entry.secret) + "]\n";
+      set(["workbench", "attach_file"], workbench.attach_file);
+      set(["provider"], provider);
+      set(["model"], model);
+    }
+    this.agentFile.text = text;
+  }
   // The agent's options from the agent file, and whether they are the ones it was made with.
   harnessOptions() {
     const options = { ...agentOptions(this.settings), model: this.modelName };
-    return { options, key: JSON.stringify(options) };
+    const tools = {
+      shell: this.shellKind,
+      resultTokens: this.hosted ? resultTokens.hosted : resultTokens.browser,
+    };
+    const secret = this.hosted?.secret;
+    const keyHost = secret && this.keys.entry(secret)?.host;
+    return { options, tools, key: JSON.stringify([options, tools, secret, keyHost]) };
   }
   openHarness(events) {
-    const { options, key } = this.harnessOptions();
+    const { options, tools, key } = this.harnessOptions();
     const harness = workbenchAgent({
       options,
+      tools,
       events,
       turn: () => this.turn,
       execute: (call) => this.workspace.execute(call, this.controller?.signal),
       store: { commit: (batch) => (this.journal.text += journalCommit(batch)) },
     });
+    if (this.hosted?.secret) this.keys.register(harness, this.hosted.secret);
     harness.subscribe("*", (event) => this.hear(event));
     harness.watch(null, (shown) => {
-      if (shown.type !== "text") return;
+      if (shown.type !== "text" && shown.type !== "thinking") return;
       this.stage = 3;
       this.chunks++;
       this.chatTurn?.live(shown);
@@ -150,6 +190,170 @@ export class Session {
   dispose() {
     this.harness?.free();
     this.harness = undefined;
+    this.guest?.dispose();
+    this.guest = undefined;
+  }
+  // -- The shell --
+  chosenShell() {
+    const { shell } = this.settings;
+    if (shell === "auto") return linuxProblem() ? "just-bash" : "linux";
+    return shell;
+  }
+  /** Start the shell before a command asks for it. A failure is told when one does. */
+  startShell() {
+    if (this.shellKind === "linux") this.linux().ready.catch(() => {});
+  }
+  linux() {
+    if (this.guest) return this.guest;
+    const problem = linuxProblem();
+    if (problem) throw new Error(problem);
+    this.shellState = "Starting Linux…";
+    const { packages, network } = this.settings;
+    const guest = new Linux({
+      base: new URL("linux/", document.baseURI).href,
+      packages,
+      network,
+      worker: new LinuxWorker({ type: "module" }),
+      onProgress: (text) => (this.shellState = text),
+      onLost: (why) => this.loseShell(guest, why),
+    });
+    this.guest = guest;
+    guest.ready.then(
+      ({ system, missing }) => {
+        this.shellState = system;
+        this.record("harness", "shell.ready", system, { payload: missing || undefined });
+        if (missing) this.shellState += " · some packages could not be installed";
+      },
+      (error) => this.loseShell(guest, error.message),
+    );
+    return guest;
+  }
+  // A Linux that stopped is started again by the next command, over the files last seen.
+  loseShell(guest, why) {
+    if (this.guest !== guest) return;
+    this.guest = undefined;
+    guest.dispose();
+    if (this.workspace) this.workspace.bash = undefined;
+    this.shellState = "Stopped: " + why;
+    this.record("harness", "shell.lost", why);
+  }
+  async loadShell() {
+    if (this.shellKind === "linux") {
+      try {
+        const guest = this.linux();
+        await guest.ready;
+        return linuxShell(guest);
+      } catch (error) {
+        if (this.settings.shell === "linux") throw error;
+        this.shellKind = "just-bash";
+        this.record("harness", "shell.fallback", "Linux did not start. Using Just Bash.", {
+          payload: error.message,
+        });
+      }
+    }
+    const Bash = await loadBash();
+    this.shellState = "Just Bash, a simulated shell";
+    return Bash;
+  }
+  // -- Models behind an API --
+  readKey() {
+    const name = this.hosted?.secret ?? openRouter.secret;
+    this.key = this.keys.entry(name);
+  }
+  /** Keep a key for the provider in use, or for OpenRouter before one is chosen. */
+  setKey(value, remember) {
+    const name = this.hosted ? this.hosted.secret : openRouter.secret;
+    if (!name) throw new Error("Name a secret for this provider in corduroy.toml first.");
+    const host = this.hosted ? new URL(this.hosted.baseUrl).hostname : openRouter.host;
+    this.keys.set(name, value.trim(), host, remember);
+    this.readKey();
+    this.record("vault", "key.set", "Kept a key for " + host + (remember ? "." : " in this tab."));
+  }
+  forgetKey() {
+    this.keys.remove(this.hosted?.secret ?? openRouter.secret);
+    this.readKey();
+    this.record("vault", "key.forget", "Forgot the API key.");
+  }
+  /** Use one of OpenRouter's models (see `agentModels`) from the next message on. */
+  useHosted({ id, context, output }) {
+    const { provider } = openRouter;
+    let text = this.agentFile.text;
+    const set = (path, value) => (text = setAgentScalar(text, path, value));
+    const models = ["providers", provider, "models", id];
+    if (Number.isSafeInteger(context)) set([...models, "context_tokens"], context);
+    if (Number.isSafeInteger(output)) set([...models, "output_tokens"], output);
+    // The file open in the viewer helps a small model find its feet, and only misleads
+    // when models are compared.
+    if (!this.hosted) set(["workbench", "attach_file"], false);
+    set(["provider"], provider);
+    set(["model"], id);
+    this.applyConfig(text, "Selected " + id + " at OpenRouter.");
+  }
+  /** Use the model in this tab from the next message on. */
+  useLocal() {
+    if (!this.hosted) return;
+    let text = setAgentScalar(this.agentFile.text, "provider", "main");
+    text = setAgentScalar(text, "model", this.localName);
+    this.applyConfig(text, "Selected " + this.localName + " in this tab.");
+  }
+  async askHosted(request, signal, live) {
+    const body = hostedBody(request, this.settings);
+    const { baseUrl, secret } = this.hosted;
+    const url = endpoint(baseUrl);
+    const count = `${body.messages.length} messages · ${body.tools?.length ?? 0} tools`;
+    this.stage = 2;
+    const requestId = this.record("harness", "request.send", body.model + " · " + count, {
+      stage: 2,
+      payload: JSON.stringify(body, null, 2),
+    });
+    this.passes.push({
+      requestId,
+      phase: "Action",
+      device: "hosted",
+      model: body.model,
+      status: "Waiting",
+      messageCount: body.messages.length,
+      toolCount: body.tools?.length ?? 0,
+      outputLimit: body.max_tokens ?? "—",
+      contextWindow: this.settings.context_tokens,
+    });
+    const pass = this.passes.at(-1);
+    const started = performance.now();
+    try {
+      const reply = await askHosted({
+        url,
+        // Corduroy hands the key out for the host it was given for, and no other.
+        key: () => (secret ? this.harness.secretFor(secret, url) : ""),
+        body,
+        signal,
+        live: {
+          piece: (text, type) => {
+            pass.status = "Generating";
+            live.piece(text, type);
+          },
+          retry: (error) => {
+            pass.status = "Asking again";
+            this.record("model", "request.retry", error.message, { stage: 2 });
+            live.retry(error);
+          },
+        },
+      });
+      const { usage } = reply;
+      pass.status = "Complete";
+      pass.seconds = (performance.now() - started) / 1000;
+      pass.inputTokens = usage?.prompt_tokens;
+      pass.outputTokens = usage?.completion_tokens;
+      pass.cost = usage?.cost;
+      this.cost += usage?.cost ?? 0;
+      this.record("model", "model.usage", "Answered by " + (reply.provider ?? body.model) + ".", {
+        stage: 2,
+        payload: JSON.stringify({ model: reply.model, seconds: pass.seconds, usage }, null, 2),
+      });
+      return reply;
+    } catch (error) {
+      pass.status = signal.aborted ? "Stopped" : "Failed";
+      throw error;
+    }
   }
   // The workbench's own events are the extension `workbench`'s, in Corduroy's stream.
   record(source, name, detail, extra = {}) {
@@ -180,8 +384,10 @@ export class Session {
   applyConfig(text, detail = "Applied the edited corduroy.toml.") {
     if (text === this.agentFile.text) return;
     if (text.length > 65536) throw new Error("The agent file is limited to 64 Ki characters.");
-    const next = readAgentFile(text, [this.modelName, defaultModelName]);
-    const nextModel = next.document.model === this.modelName ? this.localModel : null;
+    const next = readAgentFile(text, [this.localName, defaultModelName]);
+    // A model behind an API leaves the one in this tab as it is, to be gone back to.
+    const nextModel =
+      next.hosted || next.document.model === this.localName ? this.localModel : null;
     const variants = nextModel?.variants.map((item) => item.dtype) ?? ["q4"];
     if (next.weightVariant !== undefined && !variants.includes(next.weightVariant))
       throw new Error("Choose an available weight variant: " + variants.join(", "));
@@ -195,6 +401,8 @@ export class Session {
       this.unloadModel();
     this.localModel = nextModel;
     this.agentFile.text = text;
+    this.readKey();
+    if (!this.guest && !this.workspace.bash) this.shellKind = this.chosenShell();
     this.journal.name = next.logFilename;
     if (selectedJournal) this.selectedName = this.journal.name;
     this.record("config", "config.update", detail);
@@ -236,7 +444,8 @@ export class Session {
       return;
     }
     const name = model?.name ?? defaultModelName;
-    let text = setAgentModel(this.agentFile.text, this.modelName, name);
+    let text = setAgentModel(this.agentFile.text, this.localName, name);
+    if (this.hosted) text = setAgentScalar(text, "provider", "main");
     text = setAgentScalar(text, ["workbench", "weight_variant"], variant?.dtype);
     readAgentFile(text, name);
     this.unloadModel();
@@ -362,18 +571,23 @@ export class Session {
       this.messages.push({ role: "user", content: text });
       this.record("chat", "message.receive", text, { stage: 0 });
       this.stage = 1;
-      const request = makeRequest(this.file, this.settings, this.localModel?.architecture);
+      const request = makeRequest(this.file, this.settings, this.modelType);
       this.turnContext = {
         input: text,
-        history: Math.min(this.turns - 1, contextLimits.turns - 1),
+        history: this.hosted ? this.turns - 1 : Math.min(this.turns - 1, contextLimits.turns - 1),
         file: this.settings.attachFile ? this.file?.name : null,
         fileUnits: attachmentText(this.file, this.settings).length,
         fileTotal: this.file?.text.length ?? 0,
         firstEvent: this.events.length,
       };
-      this.messages.push({ role: "assistant", content: "", parts: [] });
+      this.messages.push({
+        role: "assistant",
+        content: "",
+        parts: [],
+        model: this.hosted && this.modelName,
+      });
       reply = this.messages.at(-1);
-      this.chatTurn = new ChatTurn(reply.parts, this.localModel?.architecture);
+      this.chatTurn = new ChatTurn(reply.parts, this.modelType);
       this.record(
         "harness",
         "context.assemble",
@@ -383,6 +597,8 @@ export class Session {
         { stage: 1 },
       );
       this.checkCredential();
+      if (this.hosted?.secret && !this.key)
+        throw new Error("Connect OpenRouter, or enter this provider's API key, under Credentials.");
       this.stage = 2;
       this.reopenHarness();
       const { max_seconds, max_output_tokens } = this.settings;
@@ -392,7 +608,8 @@ export class Session {
         signal,
         deadline: max_seconds === undefined ? Infinity : performance.now() + max_seconds * 1000,
         usage: max_output_tokens !== undefined,
-        modelType: this.localModel?.architecture,
+        modelType: this.modelType,
+        ask: this.hosted && ((...asked) => this.askHosted(...asked)),
         generate: async (modelRequest, modelSignal, live) => {
           this.stage = 2;
           await this.prepare(modelSignal);
@@ -504,7 +721,11 @@ export class Session {
       this.error = signal.aborted
         ? "Generation stopped."
         : cause?.message || "The local runtime could not complete the request.";
-      if (!this.localModel && /fetch|network|module script|load failed/i.test(this.error)) {
+      if (
+        !this.hosted &&
+        !this.localModel &&
+        /fetch|network|module script|load failed/i.test(this.error)
+      ) {
         this.error =
           "Browser model assets could not load. Check the connection for the first download and retry. " +
           this.error;

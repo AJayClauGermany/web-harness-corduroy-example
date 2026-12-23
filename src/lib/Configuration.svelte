@@ -64,11 +64,12 @@
       <input list={id + "-providers"} required value={doc.provider} disabled={session.active}
         onchange={(e) => change(["provider"], e, e.currentTarget.value.trim(), doc.provider)} />
       <datalist id={id + "-providers"}>{#each Object.keys(doc.providers) as name}<option value={name}></option>{/each}</datalist>
-      <small>Choose a saved provider or enter a new name to start a browser provider with its defaults.</small>
+      <small>Choose a saved provider or enter a new name to start a browser provider with its defaults. The Model panel’s Change model sets the provider and the model together.</small>
     </label>
     <div class="config-field">
       <span>Selected model<code>model</code></span><strong>{session.modelName}</strong>
-      <small>Choose a local ONNX export to set the model name and load its matching files.</small>
+      <button class="small-btn" disabled={session.active} onclick={() => open("start")}>Change model</button>
+      <small>To run your own model in this tab, choose a local ONNX export.</small>
       <ModelFiles {session} />
     </div>
     {@render numberField(["max_turns"], "Max model turns per run", "Each provider request uses one turn. Zero stops before the first request.", doc.max_turns, "25", 0, 4294967295)}
@@ -84,7 +85,10 @@
   <details>
     <summary>Model provider</summary>
     <code class="section-path">[providers.{JSON.stringify(doc.provider)}]</code>
-    <div class="config-field"><span>Provider kind<code>kind</code></span><strong>{provider.kind}</strong><small>This workbench runs ONNX models on the device through Transformers.js.</small></div>
+    <div class="config-field"><span>Provider kind<code>kind</code></span><strong>{provider.kind}</strong><small>{session.hosted ? provider.base_url : "ONNX models run on the device through Transformers.js."}</small></div>
+    {#if session.hosted}
+      {@render choice(["providers", doc.provider, "thinking"], "Thinking", "How much a model that reasons is asked to.", provider.thinking, [["","Model default"],["off","Off"],["low","Low"],["medium","Medium"],["high","High"],["max","Max"]])}
+    {/if}
     {@render numberField(["providers", doc.provider, "temperature"], "Temperature", "Zero selects greedy generation. Leave blank to use the model’s sampling settings.", provider.temperature, "Model default", 0, 2, "any")}
     {@render numberField(["providers", doc.provider, "max_tokens"], "Max tokens per response", "Automatic uses the model’s output limit or a share of its context. Each pass fits the remaining context.", provider.max_tokens, "Automatic", 1, 4294967295)}
     {@render choice(["providers",doc.provider,"streaming"], "Stream responses", "Show generated text as it arrives. The final response is recorded in either mode.", provider.streaming, [["","Default · On"],["true","On"],["false","Off"]])}
@@ -104,9 +108,11 @@
   <details>
     <summary>Workbench</summary>
     <code class="section-path">[workbench]</code>
-    {@render choice(["workbench","plan_before_acting"], "Plan before acting", "Use a short local planning pass before the first action.", doc.workbench?.plan_before_acting, [["","Default · Off"],["true","On"],["false","Off"]])}
+    {@render choice(["workbench","plan_before_acting"], "Plan before acting", "Use a short planning pass before the first action. For a model in this tab only.", doc.workbench?.plan_before_acting, [["","Default · Off"],["true","On"],["false","Off"]])}
     {@render choice(["workbench","attach_file"], "Attach selected file", "Include the selected file’s text prefix in the next model request.", doc.workbench?.attach_file, [["","Default · On"],["true","On"],["false","Off"]])}
     {@render choice(["workbench","require_token"], "Require session token", "Require a token from Credentials for chat and manual shell commands.", doc.workbench?.require_token, [["","Default · Off"],["true","On"],["false","Off"]])}
+    {@render choice(["workbench","shell"], "Shell", "What bash runs in, from when the session’s shell starts.", doc.workbench?.shell, [["","Default · Automatic"],["auto","Automatic"],["linux","Linux"],["just-bash","Just Bash"]])}
+    {@render choice(["workbench","network"], "Linux network", "Package archives only, or nothing at all, from when Linux starts.", doc.workbench?.network, [["","Default · Packages"],["packages","Packages"],["none","None"]])}
     {@render choice(["workbench","runtime"], "Runtime", "Auto tries WebGPU and falls back to CPU. Changing runtime releases the loaded model.", doc.workbench?.runtime, [["","Default · Auto"],["auto","Auto · WebGPU / CPU"],["wasm","CPU · WebAssembly"]])}
     {@render choice(["workbench","weight_variant"], "Weight variant", "Choose from the complete weight sets available for the selected model.", doc.workbench?.weight_variant, [["","Model default"],...(session.localModel?.variants.map(v => [v.dtype,v.dtype]) ?? [["q4","q4"]])])}
   </details>

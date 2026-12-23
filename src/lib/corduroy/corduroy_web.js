@@ -76,6 +76,10 @@ export class Agent {
     /**
      * Every event of the stream, or of `session` if one is named, oldest first, as the
      * store is handed them: what a web page keeps to open the agent again.
+     *
+     * # Errors
+     *
+     * If the store cannot be read.
      * @param {string | null} [session]
      * @returns {any}
      */
@@ -83,7 +87,10 @@ export class Agent {
         var ptr0 = isLikeNone(session) ? 0 : passStringToWasm0(session, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         var len0 = WASM_VECTOR_LEN;
         const ret = wasm.agent_events(this.__wbg_ptr, ptr0, len0);
-        return ret;
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
     }
     /**
      * Plug in an extension named `name`, made of what `parts` holds: `tools` (each a spec
@@ -178,12 +185,12 @@ export class Agent {
     }
     /**
      * The value of the secret `name`, to be written into a request to `url`: only if the
-     * secret may go to that URL's host name.
+     * secret may go to that URL: over HTTPS or to this machine, and to a host name it lists.
      *
      * # Errors
      *
-     * Why not: no such secret, a URL with no host name, a host name the secret does not
-     * list, or no value.
+     * Why not: no such secret, a URL with no host name or over plain HTTP, a host name or port
+     * the secret does not list, or no value.
      * @param {string} name
      * @param {string} url
      * @returns {string}
@@ -571,7 +578,7 @@ function __wbg_get_imports() {
             return ret;
         },
         __wbindgen_generic_0000000000000002: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 86, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 90, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_24ce06a8a571985a___convert__closures_____invoke___wasm_bindgen_24ce06a8a571985a___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_24ce06a8a571985a___JsError___true_);
             return ret;
         },

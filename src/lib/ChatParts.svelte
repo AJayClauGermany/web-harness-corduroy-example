@@ -65,7 +65,7 @@
   .step-icon { display: grid; place-items: center; flex: none; width: 22px; height: 22px; border: 1px solid var(--outline); border-radius: 3px; background: var(--green-surface); }
   .step-title { min-width: 0; font-size: 12px; font-weight: 650; overflow-wrap: anywhere; }
   .step-title code { display: block; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; font-weight: normal; }
-  .step-status { margin-left: auto; font: 10px var(--mono); color: var(--muted); }
+  .step-status { margin-left: auto; white-space: nowrap; font: 10px var(--mono); color: var(--muted); }
   .running .step-icon, .planning .step-icon { background: var(--purple); }
   .failed .step-icon { background: var(--peach); }
   .chevron { display: inline-flex; }

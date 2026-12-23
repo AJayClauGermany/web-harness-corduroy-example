@@ -20,12 +20,25 @@ streaming = true
 # context_tokens = 32768     # optional model context override
 # output_tokens = 8192       # optional default output cap for this model
 
+# Models behind an API, as the native harness names them. OpenRouter lets a web page call it.
+[providers.openrouter]
+kind = "openai-compatible"
+base_url = "https://openrouter.ai/api/v1"
+secret = "openrouter" # [secrets.openrouter], below
+max_tokens = 16384 # most output per response, within the model's own limit
+# thinking = "medium"        # off, low, medium, high, max (omit for the model's default)
+
+[secrets.openrouter] # the browser keeps the value: see Credentials
+
 [workbench] # browser host settings
 plan_before_acting = false
 attach_file = true
 require_token = false
 runtime = "auto"
 # weight_variant = "q4"      # omit to use the selected model's preferred variant
+shell = "auto" # linux, just-bash, or auto: Linux where the browser can run it
+packages = "bash git python3" # Alpine packages Linux starts with
+network = "packages" # packages (Alpine, PyPI and npm archives, read only) or none
 
 # Native Corduroy options · reference only in the browser
 # Placeholders in native paths and strings: {workspace}, {data}, {home}.
@@ -44,7 +57,7 @@ runtime = "auto"
 # returns = ["text"]         # generated content types
 # tools = true               # native tool capability declaration
 #
-# [kernels.shell]            # browser bash uses Just Bash in /workspace
+# [kernels.shell]            # the browser takes its shell from [workbench]
 # kind = "shell"             # shell or powershell
 # dir = "{workspace}"
 # program = "sh"

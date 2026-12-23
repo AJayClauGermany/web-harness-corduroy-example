@@ -1,3 +1,5 @@
+import { commandSeconds } from "./linux.js";
+
 function tool(name, description, fields) {
   return {
     name,
@@ -11,6 +13,13 @@ function tool(name, description, fields) {
   };
 }
 
+const justBash =
+  "Run a Just Bash command in the session's virtual /workspace. Supports ls -la, find, grep, pipes, redirection and shell scripts. Returns exitCode, stdout and stderr.";
+const linux =
+  "Run a shell command in /workspace on Alpine Linux (aarch64). Each command starts in a new shell and may take " +
+  commandSeconds +
+  " seconds. Add a program with `sudo apk add <package>`; pip and npm work once installed. No other network. Returns exitCode, stdout and stderr.";
+
 export const workspaceTools = [
   tool("read", "Read a text file in /workspace.", ["path"]),
   tool("write", "Create or overwrite a text file in /workspace.", ["path", "content"]),
@@ -19,12 +28,14 @@ export const workspaceTools = [
     "oldText",
     "newText",
   ]),
-  tool(
-    "bash",
-    "Run a Just Bash command in the session's virtual /workspace. Supports ls -la, find, grep, pipes, redirection and shell scripts. Returns exitCode, stdout and stderr.",
-    ["command"],
-  ),
+  tool("bash", justBash, ["command"]),
 ];
+
+/** The tools as the model is told of them: `bash` is what the session's shell is. */
+export const toolsFor = (shell) =>
+  shell === "linux"
+    ? workspaceTools.map((spec) => (spec.name === "bash" ? { ...spec, description: linux } : spec))
+    : workspaceTools;
 
 const root = "/workspace";
 
@@ -39,7 +50,7 @@ function filename(path) {
   return name;
 }
 
-async function loadBash() {
+export async function loadBash() {
   const url = "https://esm.sh/just-bash@3.6.2/browser?bundle";
   try {
     return (await import(/* @vite-ignore */ url)).Bash;
@@ -126,7 +137,7 @@ export class Workspace {
         executionLimitProfile: "hardened",
         files: Object.fromEntries(
           this.files
-            .filter((file) => file !== this.journal)
+            .filter((file) => file !== this.journal && !file.partial)
             .map(({ name, text }) => [root + "/" + name, text]),
         ),
       });
@@ -191,17 +202,28 @@ export class Workspace {
   }
 
   async refresh() {
+    const { files, directories, links } = this.bash.snapshot
+      ? await this.bash.snapshot()
+      : await this.walk();
+    const kept = [this.agent?.file, this.journal].filter(Boolean);
+    this.directories = directories;
+    this.links = links;
+    const others = files.filter((file) => !kept.some(({ name }) => name === file.name));
+    this.files.splice(0, this.files.length, ...others, ...kept);
+  }
+
+  // Just Bash's files, one directory after another.
+  async walk() {
     const fs = this.bash.fs;
     const files = [];
-    const agent = this.agent;
-    const journal = this.journal;
+    const kept = [this.agent?.file.name, this.journal?.name];
     const directories = new Set();
     const links = new Set();
     async function visit(prefix) {
       const entries = await fs.readdirWithFileTypes(root + "/" + prefix);
       for (const entry of entries) {
         const name = prefix + entry.name;
-        if (name === agent?.file.name || name === journal?.name) continue;
+        if (kept.includes(name)) continue;
         if (entry.isDirectory) {
           directories.add(name);
           await visit(name + "/");
@@ -211,11 +233,7 @@ export class Workspace {
     }
     // A command can remove or move /workspace itself.
     if ((await fs.exists(root)) && (await fs.lstat(root)).isDirectory) await visit("");
-    this.directories = directories;
-    this.links = links;
-    if (agent) files.push(agent.file);
-    if (journal) files.push(journal);
-    this.files.splice(0, this.files.length, ...files);
+    return { files, directories, links };
   }
 
   async read(name) {
@@ -238,7 +256,7 @@ export class Workspace {
       return "Saved " + root + "/" + name;
     }
     const file = this.files.find((item) => item.name === name);
-    if (!file && this.files.length >= 128)
+    if (!file && !this.bash?.snapshot && this.files.length >= 128)
       throw new Error("The workspace is limited to 128 files.");
     if (this.bash) {
       const target = root + "/" + name;
@@ -272,7 +290,7 @@ export class Workspace {
       )
     )
       throw new Error("Expected string fields: " + spec.parameters.required.join(", "));
-    if (name === "bash") return JSON.stringify(await this.shell(args.command, signal, true));
+    if (name === "bash") return this.shell(args.command, signal, true);
     const path = filename(args.path);
     if (path === this.agent?.file.name && name !== "read")
       throw new Error("Only the user can edit corduroy.toml.");
