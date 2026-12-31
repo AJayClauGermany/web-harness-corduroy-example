@@ -7,6 +7,7 @@
   import PanelDetails from "./lib/PanelDetails.svelte";
   import PanelContent from "./lib/PanelContent.svelte";
   import Start from "./lib/Start.svelte";
+  import { openRouter } from "./lib/gateways.js";
   import { finishSignIn } from "./lib/openrouter.js";
   import { panels, panelNeighbors, elapsed, stages } from "./lib/workbench.js";
   import { Session } from "./lib/session.svelte.js";
@@ -26,7 +27,7 @@
   onMount(async () => {
     try {
       const signedIn = await finishSignIn(location.href, sessionStorage);
-      if (signedIn) session.setKey(signedIn.key, signedIn.remember);
+      if (signedIn) session.setKey(openRouter, signedIn.key, signedIn.remember);
     } catch (error) {
       session.error = error.message;
     }
@@ -122,7 +123,7 @@
     ],
     [
       "Send a message",
-      "The model you chose at the start answers, through OpenRouter or in this tab. A model in the tab is downloaded with the first message. Try asking it to write a file and count the lines with bash.",
+      "The model you chose at the start answers, through a gateway or in this tab. A model in the tab is downloaded with the first message. Try asking it to write a file and count the lines with bash.",
     ],
     [
       "Follow the turn",

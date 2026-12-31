@@ -2,7 +2,9 @@
 // this script: signing in, choosing a model, a busy model asked again, a command run in the
 // tab's Linux, and what the model is then sent.
 //
-// It then lends the key to the shell, masked, and tries to get it out.
+// It then lends the key to the shell, masked, and tries to get it out, and tries to reach a
+// host the session was not started with. A second page asks Kilo's free models without a key,
+// and a third, opened from disk with no network, runs a command in Just Bash.
 //
 //   pnpm build && node tests/browser.mjs [screenshot.png]
 //
@@ -144,19 +146,56 @@ async function openRouter(route) {
   }
 }
 
+// Kilo's catalogue, and an answer to whoever asks.
+const unkeyed = [];
+function kilo(route) {
+  const request = route.request();
+  if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+  if (request.url().endsWith("/models")) {
+    const free = { isFree: true, pricing: { prompt: "0", completion: "0" } };
+    return route.fulfill(
+      json({
+        data: [
+          { ...model("kilo-auto/free", "Auto Free"), ...free },
+          { ...model("maker/paid", "Paid One"), isFree: false },
+        ],
+      }),
+    );
+  }
+  unkeyed.push([request.headers().authorization, request.postDataJSON()]);
+  return route.fulfill(events([delta({ content: "Free as told." }, "stop")]));
+}
+// Every request that left the page for a host other than those played here.
+const elsewhere = [];
+const play = (context) =>
+  context.route(
+    (url) => url.hostname !== "localhost" && url.protocol !== "file:",
+    (route) => {
+      const { hostname } = new URL(route.request().url());
+      if (hostname === "openrouter.ai") return openRouter(route);
+      if (hostname === "ai-gateway.kilo.ai") return kilo(route);
+      elsewhere.push(hostname);
+      return route.abort();
+    },
+  );
+/** What comes of asking `host` from inside the page, or a worker of it. */
+const attempt = (inside, host) =>
+  inside.evaluate(
+    (url) =>
+      fetch(url).then(
+        () => "answered",
+        () => "refused",
+      ),
+    `https://${host}/?stolen`,
+  );
+
 const browser = await chromium.launch();
 try {
   const context = await browser.newContext({
     viewport: { width: 1440, height: 1100 },
     deviceScaleFactor: 2,
   });
-  await context.route(
-    (url) => url.hostname !== "localhost",
-    (route) =>
-      new URL(route.request().url()).hostname === "openrouter.ai"
-        ? openRouter(route)
-        : route.abort(),
-  );
+  await play(context);
   const page = await context.newPage();
   const problems = [];
   page.on("pageerror", (error) => problems.push(error.message));
@@ -170,6 +209,9 @@ try {
   await page.getByText("Other One").click();
   if (process.argv[2])
     await page.screenshot({ path: process.argv[2].replace(/(\.png)?$/, "-start.png") });
+  // Until the start the page may ask any host, as the check below has to be able to tell.
+  await attempt(page, "before.test");
+  assert.ok(elsewhere.includes("before.test"));
   await page.getByRole("button", { name: "Start", exact: true }).click();
 
   // One message: asked again when busy, a command in Linux, an answer.
@@ -249,6 +291,33 @@ try {
   assert.doesNotMatch(await inShell(get + " https://openrouter.ai/api/v1/key; env"), /masked-/);
   assert.equal(keyed.length, 1);
 
+  // Neither the page nor its Linux's worker can reach another host, and no script but the
+  // build's own runs in the page.
+  assert.equal(await attempt(page, "page.test"), "refused");
+  assert.ok(page.workers().length > 0);
+  for (const worker of page.workers())
+    assert.equal(await attempt(worker, "worker.test"), "refused");
+  const ran = await page.evaluate(async () => {
+    const script = document.createElement("script");
+    script.textContent = "globalThis.injected = true";
+    const remote = document.createElement("script");
+    remote.src = "https://script.test/x.js";
+    const image = new Image();
+    image.src = "https://image.test/x.png";
+    const lifted = document.querySelectorAll("meta[http-equiv]");
+    for (const policy of lifted) policy.remove();
+    document.body.append(script, remote, image);
+    await fetch("https://lifted.test/").catch(() => {});
+    return [lifted.length, globalThis.injected];
+  });
+  assert.deepEqual(ran, [2, undefined]);
+  const tried = ["page", "worker", "script", "image", "lifted"].map((name) => name + ".test");
+  assert.deepEqual(
+    elsewhere.filter((host) => tried.includes(host)),
+    [],
+    "the browser sent none of them",
+  );
+
   // A new session keeps the model and the key, and has a clean Linux.
   await page.getByRole("button", { name: "New session" }).click();
   await page.getByRole("button", { name: "Start session" }).click();
@@ -260,6 +329,55 @@ try {
   assert.match(await page.locator(".panel-model").innerText(), /other\/one/);
   assert.deepEqual(problems, []);
   console.log("The page answers through a hosted model, with Linux as its shell.");
+
+  // Kilo's free models, without a key: the paid ones are not offered, and nothing is sent.
+  const other = await browser.newContext({ viewport: { width: 1440, height: 1100 } });
+  await play(other);
+  const free = await other.newPage();
+  await free.goto(page0);
+  await free.getByRole("radio", { name: /^Kilo/ }).check();
+  await free.getByText("Auto Free", { exact: true }).waitFor();
+  assert.equal(await free.getByText("Paid One", { exact: true }).count(), 0);
+  await free.getByText("Give them nothing private").waitFor();
+  if (process.argv[2])
+    await free.screenshot({ path: process.argv[2].replace(/(\.png)?$/, "-kilo.png") });
+  await free.getByRole("button", { name: "Start", exact: true }).click();
+  const say = free.getByRole("textbox", { name: "Message the harness" });
+  await say.fill("Who are you?");
+  await say.press("Enter");
+  await free.locator(".chat-history").getByText("Free as told.").waitFor({ timeout: 45000 });
+  const [[authorization, request]] = unkeyed;
+  assert.equal(authorization, undefined);
+  assert.equal(request.model, "kilo-auto/free");
+  // A secret for a host the page is closed to is kept, and there after a reload.
+  const credentials = free.locator(".panel-vault");
+  await credentials.getByLabel("Secret name").fill("github_token");
+  await credentials.getByLabel("Host it goes to").fill("api.github.com");
+  await credentials.getByLabel("Secret value").fill("ghp-the-token");
+  await credentials.getByRole("button", { name: "Keep" }).click();
+  await credentials.getByText(/closed to api\.github\.com.*reload/).waitFor();
+  await free.reload();
+  await free.getByRole("radio", { name: /^Kilo/, checked: true }).waitFor();
+  await credentials.getByText("•••• for api.github.com, in this tab").waitFor();
+  await free.getByRole("button", { name: "Start", exact: true }).click();
+  await attempt(free, "api.github.com");
+  assert.ok(elsewhere.includes("api.github.com"), "and the page is open to it");
+  // The model in the tab was not chosen, so its download is out of reach.
+  await free.locator(".panel-model").getByRole("button", { name: "Change model" }).click();
+  await free.getByRole("radio", { name: /^In this tab/ }).check();
+  await free.getByRole("button", { name: /^(Start|Use this model)$/ }).click();
+  await free.getByText(/closed to cdn\.jsdelivr\.net/).waitFor();
+  console.log("Kilo's free models answer without a key.");
+
+  // The page from disk, with no network at all: its shell is part of it.
+  const disk = await other.newPage();
+  await disk.goto(new URL("../dist/index.html", import.meta.url).href);
+  await disk.getByRole("button", { name: "Close dialog" }).click();
+  const asDisk = disk.getByRole("textbox", { name: "Message the harness" });
+  await asDisk.fill("!echo from disk | tr a-z A-Z");
+  await asDisk.press("Enter");
+  await disk.locator(".chat-history samp").getByText("FROM DISK").waitFor({ timeout: 30000 });
+  console.log("From disk, Just Bash runs with nothing fetched.");
 } finally {
   await browser.close();
   server.close();

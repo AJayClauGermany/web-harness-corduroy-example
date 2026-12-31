@@ -1,6 +1,7 @@
 import { outputBudget } from "./output-budget.js";
 import { generateWithPlanning } from "./model-planning.js";
 import { mountLocalModel } from "./local-model.js";
+import { transformers, transformersUrl } from "./reach.js";
 
 const defaultModelId = "onnx-community/LFM2.5-350M-ONNX";
 const revision = "5bb751bafef7d2aec15bd0db1a2f179d7a7f7397";
@@ -12,8 +13,7 @@ let device;
 
 async function load({ preference, local }) {
   if (model) return device;
-  const version = local ? "4.3.2" : "4.0.0";
-  const library = `https://cdn.jsdelivr.net/npm/@huggingface/transformers@${version}/dist/transformers.min.js`;
+  const library = transformersUrl(local ? transformers.local : transformers.hub);
   const modelId = local ? "selected" : defaultModelId;
   runtime = await import(/* @vite-ignore */ library);
   if (local) mountLocalModel(runtime.env, local.files);

@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { defaultModelName, readAgentFile } from "../src/lib/agent-file.js";
+import { defaultModelName, readAgentFile, setAgentScalar } from "../src/lib/agent-file.js";
 import { agentOptions, runTurn, startCorduroy, workbenchAgent } from "../src/lib/harness.js";
 import { askHosted, endpoint, streamed, withoutOldReasoning } from "../src/lib/hosted-model.js";
 import { Keys } from "../src/lib/keys.js";
-import { agentModels, finishSignIn, price, signInUrl } from "../src/lib/openrouter.js";
+import { agentModels, gateways, kilo, openRouter, price, usable } from "../src/lib/gateways.js";
+import { finishSignIn, signInUrl } from "../src/lib/openrouter.js";
 import { defaults } from "../src/lib/workbench.js";
 
 await startCorduroy(
@@ -308,4 +309,47 @@ test("the catalogue is cut to models that can be an agent, with their prices", (
     ],
   );
   assert.equal(price({ prompt: -1e6, completion: -1e6 }), "Price varies");
+});
+
+test("a gateway with free models offers them without a key, and all of them with one", () => {
+  const model = (id, isFree, output) => ({
+    id,
+    isFree,
+    supported_parameters: ["tools"],
+    architecture: { output_modalities: ["text"] },
+    pricing: { prompt: "0", completion: "0" },
+    top_provider: { max_completion_tokens: output },
+  });
+  // One that costs nothing may still ask for an account, and a limit of 0 is none said.
+  const models = agentModels([model("a/open", true, 9), model("a/account", false, 0)]);
+  assert.deepEqual(
+    models.map((item) => item.output),
+    [9, undefined],
+  );
+  const ids = (gateway, hasKey) => usable(models, gateway, hasKey).map((item) => item.id);
+  assert.deepEqual(ids(kilo, false), ["a/open"]);
+  assert.deepEqual(ids(kilo, true), ["a/open", "a/account"]);
+  assert.deepEqual(ids(openRouter, false), ["a/open", "a/account"]);
+});
+
+test("the initial agent file has an entry for every gateway, as the start screen uses it", async () => {
+  const initial = await readFile(new URL("../src/lib/corduroy.toml", import.meta.url), "utf8");
+  for (const { provider, secret, api, host, freeWithoutKey } of gateways) {
+    assert.equal(new URL(api).hostname, host);
+    let text = setAgentScalar(initial, ["provider"], provider);
+    text = setAgentScalar(text, ["model"], "maker/model");
+    const { hosted, secrets } = readAgentFile(text, defaultModelName);
+    assert.equal(hosted.baseUrl, api);
+    assert.equal(hosted.secret, freeWithoutKey ? undefined : secret);
+    assert.ok(secrets.includes(secret));
+    // A key is named and left out again in place, beside its comment.
+    const named = setAgentScalar(text, ["providers", provider, "secret"], secret);
+    assert.equal(readAgentFile(named, defaultModelName).hosted.secret, secret);
+    assert.equal(named.split("\n").length, text.split("\n").length);
+  }
+});
+
+test("an address may be whole, as the native harness takes it", () => {
+  const whole = "https://api.test/v1beta/openai/chat/completions";
+  assert.equal(endpoint(whole), whole);
 });

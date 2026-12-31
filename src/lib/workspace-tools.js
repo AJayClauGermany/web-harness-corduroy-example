@@ -62,17 +62,11 @@ function filename(path) {
 }
 
 export async function loadBash() {
-  const url = "https://esm.sh/just-bash@3.6.2/browser?bundle";
-  try {
-    return (await import(/* @vite-ignore */ url)).Bash;
-  } catch (cause) {
-    throw new Error("Could not load Just Bash. Check your connection and retry the command.", {
-      cause,
-    });
-  }
+  // Part of the build: it runs in the page itself, where a key is kept.
+  return (await import("just-bash/browser")).Bash;
 }
 
-// The file editor works before the shell is downloaded. Once Bash starts,
+// The file editor works before the shell is started. Once Bash starts,
 // its filesystem owns the contents and the list becomes the viewer's snapshot.
 export class Workspace {
   constructor(files, load = loadBash, agent, journal) {

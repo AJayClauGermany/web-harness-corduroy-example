@@ -17,9 +17,18 @@ import { loadBash, Workspace } from "./workspace-tools.js";
 import { Linux, linuxProblem, linuxShell } from "./linux.js";
 import LinuxWorker from "./linux-worker.js?worker&inline";
 import { askHosted, endpoint } from "./hosted-model.js";
-import { openRouter } from "./openrouter.js";
+import { gateways, openRouter } from "./gateways.js";
 import { browserKeys } from "./keys.js";
 import { standIn, variable } from "./masked.js";
+import {
+  closePage,
+  modelHosts,
+  mustReach,
+  packageHosts,
+  reaches,
+  transformers,
+  transformersUrl,
+} from "./reach.js";
 import { ChatTurn } from "./chat-turn.js";
 import { agentOptions, runTurn, workbenchAgent } from "./harness.js";
 
@@ -100,6 +109,8 @@ export class Session {
     }
     this.agentFile.text = setAgentModel(initialAgentFile, defaultModelName, this.localName);
     if (previous) this.carryOver(previous.agent.document);
+    // A key this browser kept is the session's, as it was before a reload.
+    else this.nameSecrets(this.keys.names());
     this.shellKind = this.chosenShell();
     this.readKey();
     this.journal.name = this.agent.logFilename;
@@ -130,17 +141,21 @@ export class Session {
     this.record("config", "config.load", "Applied the initial generation and context settings.");
     this.record("harness", "harness.ready", "Waiting for a chat message.");
   }
+  /** Give each of `names` that has no entry in the agent file one. */
+  nameSecrets(names) {
+    for (const name of names)
+      if (!this.agent.secrets.includes(name)) this.agentFile.text += secretTable(name);
+  }
   // A new session keeps the model and the shell the last one was set to.
   carryOver(document) {
     const { provider, model, providers, workbench = {} } = document;
+    this.nameSecrets(Object.keys(document.secrets ?? {}));
     let { text } = this.agentFile;
     const set = (path, value) => {
       if (value !== undefined) text = setAgentScalar(text, path, value);
     };
     for (const name of ["runtime", "weight_variant", "shell", "packages", "network"])
       set(["workbench", name], workbench[name]);
-    for (const name of Object.keys(document.secrets ?? {}))
-      if (name !== openRouter.secret) text += secretTable(name);
     set(["workbench", "masked"], workbench.masked);
     const entry = providers[provider];
     if (entry.kind === "openai-compatible") {
@@ -200,6 +215,25 @@ export class Session {
     this.guest?.dispose();
     this.guest = undefined;
   }
+  /**
+   * Let the page connect to what this session was set up with and nothing else, for as long
+   * as it is open: the gateways, the agent file's other APIs, the hosts of its secrets, the
+   * package archives, and what a model in the tab is loaded from, if that is the model.
+   */
+  closePage() {
+    const { providers } = this.agent.document;
+    const hosts = closePage([
+      ...gateways.map((gateway) => gateway.api),
+      ...Object.values(providers).flatMap((entry) => entry.base_url ?? []),
+      ...this.secrets.flatMap(({ host }) => (host ? "https://" + host : [])),
+      ...(this.settings.network ? packageHosts : []),
+      ...(this.hosted ? [] : modelHosts),
+    ]);
+    if (hosts)
+      this.record("harness", "page.close", "This page now reaches the session's hosts alone.", {
+        payload: hosts.join("\n"),
+      });
+  }
   // -- The shell --
   chosenShell() {
     const { shell } = this.settings;
@@ -208,6 +242,7 @@ export class Session {
   }
   /** Start the shell before a command asks for it. A failure is told when one does. */
   startShell() {
+    this.closePage();
     if (this.shellKind === "linux") this.linux().ready.catch(() => {});
   }
   linux() {
@@ -293,6 +328,7 @@ export class Session {
   }
   /** A secret's value for a request of the shell's to `url`: Corduroy's to allow, and recorded. */
   reveal(name, url) {
+    mustReach(url);
     const value = this.harness.secretFor(name, url);
     const { host, pathname } = new URL(url);
     this.record("vault", "secret.send", `Sent the secret ${name} to ${host}, for the shell.`, {
@@ -300,17 +336,14 @@ export class Session {
     });
     return value;
   }
-  /** Keep a key for the provider in use, or for OpenRouter before one is chosen. */
-  setKey(value, remember) {
-    const name = this.hosted ? this.hosted.secret : openRouter.secret;
-    if (!name) throw new Error("Name a secret for this provider in corduroy.toml first.");
-    const host = this.hosted ? new URL(this.hosted.baseUrl).hostname : openRouter.host;
-    this.setSecret(name, value, host, remember);
+  /** Keep a key for `gateway`, one of `gateways`. */
+  setKey(gateway, value, remember) {
+    this.setSecret(gateway.secret, value, gateway.host, remember);
   }
-  forgetKey() {
-    this.forgetSecret(this.hosted?.secret ?? openRouter.secret);
-  }
-  /** Keep a secret's value, to be sent to `host` alone. One that is new is added to the agent file. */
+  /**
+   * Keep a secret's value, to be sent to `host` alone. One that is new is added to the agent
+   * file. Returns what the person has to do before it can be used, if anything.
+   */
   setSecret(name, value, host, remember = false) {
     this.keys.set(name, value.trim(), host.trim().toLowerCase(), remember);
     if (!this.agent.secrets.includes(name))
@@ -318,6 +351,9 @@ export class Session {
     this.secretsChanged();
     const where = remember ? "this browser" : "this tab";
     this.record("vault", "secret.set", `Kept ${name} in ${where}, for ${host} alone.`);
+    return reaches("https://" + this.keys.entry(name).host)
+      ? ""
+      : `Kept ${name}. This page was closed to ${host} when the session started: reload it to use the key.`;
   }
   forgetSecret(name) {
     this.keys.remove(name);
@@ -336,9 +372,8 @@ export class Session {
     );
   }
   // -- Models behind an API --
-  /** Use one of OpenRouter's models (see `agentModels`) from the next message on. */
-  useHosted({ id, context, output }) {
-    const { provider } = openRouter;
+  /** Use one of a gateway's models (see `agentModels`) from the next message on. */
+  useHosted({ id, context, output }, { provider, name, secret, freeWithoutKey }) {
     let text = this.agentFile.text;
     const set = (path, value) => (text = setAgentScalar(text, path, value));
     const models = ["providers", provider, "models", id];
@@ -347,13 +382,21 @@ export class Session {
     // The file open in the viewer helps a small model find its feet, and only misleads
     // when models are compared.
     if (!this.hosted) set(["workbench", "attach_file"], false);
+    // A gateway that needs no key is asked without one until there is one.
+    if (freeWithoutKey)
+      set(["providers", provider, "secret"], this.keys.entry(secret) ? secret : undefined);
     set(["provider"], provider);
     set(["model"], id);
-    this.applyConfig(text, "Selected " + id + " at OpenRouter.");
+    this.applyConfig(text, `Selected ${id} at ${name}.`);
+  }
+  /** A model in this tab is loaded from elsewhere, which the page may be closed to. */
+  checkLocal() {
+    if (!this.provider.worker) mustReach(transformersUrl(transformers.hub));
   }
   /** Use the model in this tab from the next message on. */
   useLocal() {
     if (!this.hosted) return;
+    this.checkLocal();
     let text = setAgentScalar(this.agentFile.text, "provider", "main");
     text = setAgentScalar(text, "model", this.localName);
     this.applyConfig(text, "Selected " + this.localName + " in this tab.");
@@ -362,6 +405,7 @@ export class Session {
     const body = hostedBody(request, this.settings);
     const { baseUrl, secret } = this.hosted;
     const url = endpoint(baseUrl);
+    mustReach(url);
     const count = `${body.messages.length} messages · ${body.tools?.length ?? 0} tools`;
     this.stage = 2;
     const requestId = this.record("harness", "request.send", body.model + " · " + count, {
@@ -562,6 +606,7 @@ export class Session {
   }
   async prepare(signal, preference = this.runtime) {
     if (this.modelState === "Ready") return;
+    this.checkLocal();
     this.modelState = "Loading";
     this.progress = 0;
     this.loadText = "Loading browser runtime…";
@@ -596,6 +641,7 @@ export class Session {
     const signal = this.controller.signal;
     let reply;
     try {
+      this.closePage();
       if (text.startsWith("!")) {
         await this.runShell(text, signal);
         return;

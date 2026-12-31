@@ -5,6 +5,7 @@
   import ChatParts from "./ChatParts.svelte";
   import ChatMarkdown from "./ChatMarkdown.svelte";
   import SessionLog from "./SessionLog.svelte";
+  import { gateways } from "./gateways.js";
   import { stages } from "./workbench.js";
   import { droppedFiles, weightSize } from "./local-model.js";
   let { panel, session, open, inspect } = $props();
@@ -17,8 +18,9 @@
   function addSecret(event) {
     event.preventDefault();
     attempt(() => {
-      session.setSecret(adding.name.trim(), adding.value, adding.host);
+      const notice = session.setSecret(adding.name.trim(), adding.value, adding.host);
       adding = { name: "", value: "", host: "" };
+      secretError = notice;
     });
   }
   function attempt(act) {
@@ -229,7 +231,7 @@
           {#if secret.host}
             <button class="small-btn end" aria-label={"Forget " + secret.name} disabled={session.active} onclick={() => attempt(() => session.forgetSecret(secret.name))}>Forget</button>
           {:else}
-            <button class="small-btn end" disabled={session.active} onclick={() => { adding = { name: secret.name, value: "", host: secret.name === "openrouter" ? "openrouter.ai" : "" }; }}>Set</button>
+            <button class="small-btn end" disabled={session.active} onclick={() => { adding = { name: secret.name, value: "", host: gateways.find((gateway) => gateway.secret === secret.name)?.host ?? "" }; }}>Set</button>
           {/if}
         </div>
         {#if secret.host}
