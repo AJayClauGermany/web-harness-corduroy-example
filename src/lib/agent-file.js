@@ -35,9 +35,10 @@ function checkAddress(value, path) {
   } catch {
     throw new Error(path + " must be the address of an API.");
   }
-  const here = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  // A page's policy (reach.js) cannot name [::1].
+  const here = ["localhost", "127.0.0.1"].includes(url.hostname);
   if (url.protocol !== "https:" && !(url.protocol === "http:" && here))
-    throw new Error(path + " must use HTTPS, or HTTP to this computer.");
+    throw new Error(path + " must use HTTPS, or HTTP to localhost or 127.0.0.1.");
 }
 
 export function readAgentFile(text, modelName) {

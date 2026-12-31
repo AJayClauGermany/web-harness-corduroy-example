@@ -4,9 +4,10 @@
 const retries = 3;
 const retryable = (status) => status === 408 || status === 429 || status >= 500;
 
-/** The endpoint `base_url` names, as the agent file writes it. */
+/** The endpoint `base_url` names: whole, or without its last part, as the native harness reads it. */
 export function endpoint(baseUrl) {
-  return baseUrl.replace(/\/+$/, "") + "/chat/completions";
+  const base = baseUrl.replace(/\/+$/, "");
+  return base.endsWith("/chat/completions") ? base : base + "/chat/completions";
 }
 
 /**

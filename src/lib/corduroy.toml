@@ -20,7 +20,7 @@ streaming = true
 # context_tokens = 32768     # optional model context override
 # output_tokens = 8192       # optional default output cap for this model
 
-# Models behind an API, as the native harness names them. OpenRouter lets a web page call it.
+# Models behind an API, as the native harness names them. Both let a web page call them.
 [providers.openrouter]
 kind = "openai-compatible"
 base_url = "https://openrouter.ai/api/v1"
@@ -28,7 +28,14 @@ secret = "openrouter" # [secrets.openrouter], below
 max_tokens = 16384 # most output per response, within the model's own limit
 # thinking = "medium"        # off, low, medium, high, max (omit for the model's default)
 
+[providers.kilo]
+kind = "openai-compatible"
+base_url = "https://ai-gateway.kilo.ai/api/v1"
+# secret = "kilo"            # for its paid models; the free ones need none
+max_tokens = 16384 # most output per response, within the model's own limit
+
 [secrets.openrouter] # the browser keeps the value: see Credentials
+[secrets.kilo]
 
 [workbench] # browser host settings
 plan_before_acting = false

@@ -6,14 +6,7 @@
 // reading only, and the hosts of the secrets the person lets the shell use (guest-gateway.js).
 // Everything else has no address.
 import { guestGateway } from "./guest-gateway.js";
-
-const alpineMirrors = [
-  // Of Alpine's mirrors, those that let a web page read them. apk checks what it gets against
-  // Alpine's own keys, so a mirror is not trusted with anything.
-  "https://mirror.tux.si/alpine",
-  "https://mirror.xtom.com.hk/alpine",
-  "https://mirrors.sdu.edu.cn/alpine",
-];
+import { alpineMirrors } from "./reach.js";
 
 /** `url`, from the browser's cache where a package was fetched before: one never changes. */
 async function fetched(url, lasting) {

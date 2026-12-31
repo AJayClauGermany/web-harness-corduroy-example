@@ -7,6 +7,8 @@ export default defineConfig({
   lint: { ignorePatterns: ["src/lib/corduroy/**"] },
   base: "./",
   worker: { format: "es" },
+  // One script, which scripts/standalone.mjs writes into the page.
+  build: { rolldownOptions: { output: { codeSplitting: false } } },
   plugins: [svelte()],
   server: { host: "127.0.0.1" },
   preview: { host: "127.0.0.1" },

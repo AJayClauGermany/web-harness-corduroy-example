@@ -2,10 +2,10 @@
 
 A page that runs the Corduroy harness, compiled to WebAssembly, with a model and a Linux shell. Nothing is installed: open the page, choose a model, and start.
 
-1. **Choose where the model runs.** _OpenRouter_ gives hundreds of hosted models with one key. _In this tab_ runs a small model on your GPU or CPU, and nothing leaves the browser.
+1. **Choose where the model runs.** _OpenRouter_ gives hundreds of hosted models with one key. _Kilo_ has free ones that need no key and no account. _In this tab_ runs a small model on your GPU or CPU, and nothing leaves the browser.
 2. **Select Start**, then send a message, or try a command yourself: `!uname -a`.
 
-Everything the agent does happens inside the tab. Its shell has files of its own, in memory, and no way to your computer's. With a hosted model your messages, and what the tools return, go to OpenRouter and the model's provider.
+Everything the agent does happens inside the tab. Its shell has files of its own, in memory, and no way to your computer's. With a hosted model your messages, and what the tools return, go to the gateway (OpenRouter or Kilo) and the model's provider. [What leaves the page](#what-leaves-the-page) says the rest.
 
 Serve `dist/` from any static host that uses HTTPS and answers range requests, as GitHub Pages does. `dist/index.html` also opens directly from disk, without Linux and without signing in to OpenRouter (paste a key instead).
 
@@ -13,11 +13,45 @@ Serve `dist/` from any static host that uses HTTPS and answers range requests, a
 
 **Connect OpenRouter** sends you there to approve a key, and back. The page suggests a $5 limit and 30 days, which you can change. You can also paste a key. The key is kept in this tab until it closes, or in this browser if you ask to have it remembered. Corduroy hands it out for `https://openrouter.ai` alone, and it is never in the agent file, the workspace, the shell or the journal. **Credentials → Forget** removes it.
 
-The list opens with a starting set: one small or cheap model from each of ten families, several of them free, led by LFM3 1.7B, the model the harness was tuned with. A failure that all of them share is the harness's to fix. A failure of one is that model's. Search finds every model in the catalogue that takes tools. **New session** keeps the model and the key, so the same prompt can be tried on one model after another.
+**Kilo** answers its free models without a key, up to a number of requests for your network address. Its list then holds those alone; a Kilo key adds the paid ones. `kilo-auto/free` chooses among the free models that are up. Kilo's catalogue marks every free model as one that may train on your prompts, and other gateways' free models may do the same: **give them nothing private**.
+
+OpenRouter's list opens with a starting set: one small or cheap model from each of ten families, several of them free, led by LFM3 1.7B, the model the harness was tuned with. A failure that all of them share is the harness's to fix. A failure of one is that model's. Search finds every model in the catalogue that takes tools. **New session** keeps the model and the key, so the same prompt can be tried on one model after another.
 
 A hosted model is shown the whole conversation and up to 8,192 tokens of a tool's result. The model in the tab is shown the last three chat turns and up to 1,024. A request that is rate limited or breaks off is made again up to three times, each recorded as `model/retry`. The **Model** panel adds up what the session has cost.
 
-Any endpoint in the chat-completions shape works if it lets a web page call it. In `corduroy.toml`, give a provider `kind = "openai-compatible"`, a `base_url`, and the name of a `secret`. The native harness reads the same tables. A server on your own machine can use plain HTTP, for example `http://localhost:11434/v1`, if it allows this page's origin.
+Any other endpoint in the chat-completions shape works if it lets a web page call it. In `corduroy.toml`, give a provider `kind = "openai-compatible"`, a `base_url`, and the name of a `secret`. The native harness reads the same tables. A server on your own machine can use plain HTTP, for example `http://localhost:11434/v1`, if it allows this page's origin.
+
+### Which gateways a page can call
+
+The harness's [guide to gateways](https://github.com/AJayClauGermany/corduroy-harness/blob/main/docs/how-to/use-a-model-gateway.md) lists more, but a browser only reaches those that allow it (CORS). Asked on 31 December 2026 with a made-up key, as a page would:
+
+| Gateway                            | From a page                                            | `base_url`                                                                 |
+| ---------------------------------- | ------------------------------------------------------ | -------------------------------------------------------------------------- |
+| OpenRouter, Kilo                   | Yes, built in                                          |                                                                            |
+| Groq                               | Yes                                                    | `https://api.groq.com/openai/v1`                                           |
+| Gemini                             | Yes                                                    | `https://generativelanguage.googleapis.com/v1beta/openai/chat/completions` |
+| Mistral                            | Yes                                                    | `https://api.mistral.ai/v1`                                                |
+| Hugging Face                       | Yes                                                    | `https://router.huggingface.co/v1`                                         |
+| Cerebras, Vercel                   | Allowed, but the page cannot read why a key is refused | `https://api.cerebras.ai/v1`, `https://ai-gateway.vercel.sh/v1`            |
+| OpenCode Zen, Ollama Cloud, NVIDIA | No. Use the native harness                             |                                                                            |
+
+Of these only Kilo has been asked for a whole task from the page. The others got as far as refusing the key.
+
+## What leaves the page
+
+The page has no server. A web page cannot read your files, environment variables or other sites' logins, so none of that can leak. What does go out:
+
+- **To the gateway and the model's maker:** your messages, the files and command output the model is shown, the page's address, and, as with any site, your IP address and browser version.
+- **To package archives:** which packages the shell installs. `network = "none"` stops it.
+
+When a session starts, the page closes itself. It adds a Content-Security-Policy that lets it connect to the gateways, the APIs and secrets' hosts the session has by then, the package archives, and, if the model runs in the tab, its download. The browser holds the page and its workers to that, and only a reload lifts it. So **add another API or secret before you select Start**. One added later is refused with a message that says to reload; the secret is kept over the reload, an edited agent file is not. The journal's `page.close` lists the hosts.
+
+The built page also runs only its own scripts, named by digest, and the pinned model runtime. It shows no picture from another host, which is how a model's answer could otherwise carry something out. `pnpm dev` has the first policy left out.
+
+What this does not do:
+
+- A key is in the browser's storage while the page is open, so code that did run in the page could read it. An allowed host could still be sent it, and a policy does not stop a page from navigating elsewhere. Give a key a limit and an end.
+- **Remember the key in this browser** stores it for the whole origin. On `<name>.github.io` that is every Pages site of that account. Browser extensions can read either storage.
 
 ## The shell
 
@@ -25,7 +59,7 @@ Any endpoint in the chat-completions shape works if it lets a web page call it. 
 
 - **Network.** The guest reaches the Alpine, PyPI and npm archives, to read packages, and the hosts of the [keys you lend it](#lend-the-shell-a-key). Nothing else. `network = "none"` removes the archives.
 - **Limits.** A command ends after 120 seconds, or with **Stop**, together with everything it started. Files over 64 KiB and binary files stay in the workspace, and the file panel only names them.
-- **Browsers.** It needs WebAssembly JSPI: Chrome or Edge 137, Firefox 153, or Safari 27. Elsewhere the page uses Just Bash, a simulated shell with no network and no other programs. **File system** says which is in use, and the journal records a fallback with its reason. `shell` under `[workbench]` can insist on either.
+- **Browsers.** It needs WebAssembly JSPI: Chrome or Edge 137, Firefox 153, or Safari 27. Elsewhere the page uses Just Bash, a simulated shell with no network and no other programs, which is part of the page. **File system** says which is in use, and the journal records a fallback with its reason. `shell` under `[workbench]` can insist on either.
 
 ## Lend the shell a key
 
@@ -111,7 +145,7 @@ Type `!ls -la` in chat to list the example files before loading the model. Try `
 
 Expand **Corduroy harness** after a tool call to compare prompt and output token counts across passes in the latest turn. Select **Harness request** on a pass to inspect the messages and tool definitions Corduroy supplied. To keep a trace across a session reset, expand **Session log** and select **Download log (.json)**. The export includes every event.
 
-The browser exposes four tools to Corduroy's standard loop. `read` reads a workspace text file, `write` creates or replaces one, and `edit` replaces a unique literal match. The `bash` tool runs a command in [the session’s shell](#the-shell). Commands start in `/workspace`. Try `!find . -name '*.md'` or `!mkdir -p reports && grep -in corduroy *.md > reports/matches.txt`. Shell changes appear in the file viewer, including nested files. The model and session log receive the command’s exit code, stdout and stderr. A command that exits non-zero still counts as a call that ran: its `tool/result` is `ok`, with the exit status recorded as `returned`, and chat shows it as **Exit 1** rather than **Failed**. A call that could not run (a refused write, a missing file) is **Failed**, and the journal says why as `error`. Just Bash, where it is the shell, comes from esm.sh and runs with its hardened limits. [Just Bash](https://github.com/vercel-labs/just-bash)
+The browser exposes four tools to Corduroy's standard loop. `read` reads a workspace text file, `write` creates or replaces one, and `edit` replaces a unique literal match. The `bash` tool runs a command in [the session’s shell](#the-shell). Commands start in `/workspace`. Try `!find . -name '*.md'` or `!mkdir -p reports && grep -in corduroy *.md > reports/matches.txt`. Shell changes appear in the file viewer, including nested files. The model and session log receive the command’s exit code, stdout and stderr. A command that exits non-zero still counts as a call that ran: its `tool/result` is `ok`, with the exit status recorded as `returned`, and chat shows it as **Exit 1** rather than **Failed**. A call that could not run (a refused write, a missing file) is **Failed**, and the journal says why as `error`. Just Bash, where it is the shell, is built into the page and runs with its hardened limits. [Just Bash](https://github.com/vercel-labs/just-bash)
 
 ## Development
 
@@ -121,11 +155,12 @@ Use Node.js 24 and pnpm 10.16.0. Run `pnpm install` followed by `pnpm dev` for d
 - `src/lib/HarnessTrace.svelte` displays each model call's token counts, time and cost. `src/lib/PanelDetails.svelte` contains the expanded panel statistics and log export.
 - `src/lib/corduroy/` is the harness's own build for a web page, `corduroy-web`: the core and the loop bound to JavaScript as `Agent`. The workbench adds nothing to it in Rust.
 - `src/lib/harness.js` hooks the workbench into that `Agent`: the browser model as its provider, the agent file's run limits as its budgets, and the workspace tools as an extension. Each tool is marked `errand: true`, so the call waits in the journal while the browser does the work, and the agent carries the calls out one at a time and in order, records a thrown error as a failed call, and cuts a long result to the tool's budget. One agent serves the whole session; it is made again over the journal's events when the run limits change. `src/lib/workspace-tools.js` implements the workspace operations.
-- `src/lib/hosted-model.js` asks a model behind an API: streaming, retries, and reasoning sent back as it came. `src/lib/openrouter.js` holds the catalogue, the starting set and the sign-in, and `src/lib/keys.js` keeps the keys.
+- `src/lib/hosted-model.js` asks a model behind an API: streaming, retries, and reasoning sent back as it came. `src/lib/gateways.js` holds the gateways of the start screen, with their catalogues and starting sets, `src/lib/openrouter.js` the sign-in, and `src/lib/keys.js` keeps the keys.
+- `src/lib/reach.js` says where the page may connect: the built page's policy, which `scripts/standalone.mjs` writes into it, and the narrower one of a session. A new version of the model runtime has to be named there.
 - `src/lib/linux-worker.js` runs the guest in a worker and answers its requests to the package archives. `src/lib/linux.js` is the page's side of it, with the same shape as Just Bash.
 - `src/lib/masked.js` puts a secret's value in place of its stand-in, and back. `src/lib/guest-gateway.js` is the guest's way to the hosts of its secrets, and `src/lib/guest-tls.js` the page's end of HTTPS for it: a TLS 1.3 server with certificates that only the guest trusts. It protects nothing, since both ends are in the tab. The browser's own HTTPS carries the request on.
 - `src/lib/model-worker.js` uses Transformers.js 4.0.0 for the default and 4.3.2 for local ONNX imports in a dedicated worker. `src/lib/model-protocol.js` decodes tool calls as data.
-- `pnpm test` exercises the compiled harness with a scripted provider, including tool dispatch, follow-up requests, cancellation and turn limits. `node tests/browser.mjs` drives the built page in Chromium from the start screen to an answer, with OpenRouter played by the test, then lends the shell a key and tries to get it out. It needs Playwright, and is not part of the workflow. `pnpm check` runs the repository's format, lint and Svelte checks.
+- `pnpm test` exercises the compiled harness with a scripted provider, including tool dispatch, follow-up requests, cancellation and turn limits. `node tests/browser.mjs` drives the built page in Chromium from the start screen to an answer, with OpenRouter played by the test, then lends the shell a key and tries to get it out, and tries to reach a host the page is closed to. It also asks Kilo without a key, and opens the page from disk. It needs Playwright, and is not part of the workflow. `pnpm check` runs the repository's format, lint and Svelte checks.
 
 ### Publish to GitHub Pages
 
