@@ -15,6 +15,7 @@ const packages = [
   ...Object.values(transformers).map((version) => `@huggingface/transformers@${version}`),
   ...onnx.map((version) => `onnxruntime-web@${version}`),
 ].map((name) => `${cdn}/npm/${name}/dist/`);
+export const onnxUrl = (version) => `${cdn}/npm/onnxruntime-web@${version}/dist/`;
 export const transformersUrl = (version) =>
   `${cdn}/npm/@huggingface/transformers@${version}/dist/transformers.min.js`;
 

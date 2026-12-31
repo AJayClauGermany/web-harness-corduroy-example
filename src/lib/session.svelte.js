@@ -612,18 +612,29 @@ export class Session {
     this.loadText = "Loading browser runtime…";
     this.record("model", "model.load", "Loading " + this.modelName + " on this device.");
     try {
-      this.device = await this.provider.request(
-        {
-          type: "load",
-          preference,
-          local: this.localModel && { files: this.localModel.files, dtype: this.variant.dtype },
-        },
-        signal,
-        (event) => {
-          this.loadText = event.label;
-          this.progress = Math.max(0, Math.min(1, event.progress || 0));
-        },
-      );
+      const load = (device) =>
+        this.provider.request(
+          {
+            type: "load",
+            preference: device,
+            local: this.localModel && { files: this.localModel.files, dtype: this.variant.dtype },
+          },
+          signal,
+          (event) => {
+            this.loadText = event.label;
+            this.progress = Math.max(0, Math.min(1, event.progress || 0));
+          },
+        );
+      try {
+        this.device = await load(preference);
+      } catch (error) {
+        if (error.code !== "webgpu" || signal.aborted) throw error;
+        this.record("model", "runtime.fallback", "WebGPU did not load the model. Using the CPU.", {
+          payload: error.message,
+        });
+        this.loadText = "Switching to browser CPU…";
+        this.device = await load("wasm");
+      }
       this.modelState = "Ready";
       this.record("model", "model.ready", this.modelName + " is ready on " + this.device + ".");
     } catch (error) {

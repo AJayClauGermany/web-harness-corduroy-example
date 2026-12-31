@@ -4,7 +4,8 @@
 //
 // It then lends the key to the shell, masked, and tries to get it out, and tries to reach a
 // host the session was not started with. A second page asks Kilo's free models without a key,
-// and a third, opened from disk with no network, runs a command in Just Bash.
+// and a third, opened from disk with no network, runs a command in Just Bash. The last ones
+// run a stand-in for the model in the tab, with and without a WebGPU that fails.
 //
 //   pnpm build && node tests/browser.mjs [screenshot.png]
 //
@@ -165,6 +166,30 @@ function kilo(route) {
   unkeyed.push([request.headers().authorization, request.postDataJSON()]);
   return route.fulfill(events([delta({ content: "Free as told." }, "stop")]));
 }
+// A stand-in for Transformers.js, strict as the ONNX Runtime under it is: the build for WebGPU
+// has not all operators on the CPU, and the build first loaded in a worker is the one it keeps.
+const transformers = (gpu) => `
+  Object.defineProperty(navigator, "gpu", { value: { requestAdapter: async () => ${gpu ? "({})" : "null"} } });
+  const wasm = { wasmPaths: { wasm: "ort-wasm-simd-threaded.asyncify.wasm" } };
+  export const env = { backends: { onnx: { wasm, versions: { web: "1.0.0" } } } };
+  export class TextStreamer {}
+  const tokenizer = () => ({ input_ids: { dims: [1, 3] } });
+  tokenizer.apply_chat_template = () => "prompt";
+  tokenizer.batch_decode = () => ["Answered on the CPU."];
+  export const AutoTokenizer = { from_pretrained: async () => tokenizer };
+  let build;
+  export const AutoModelForCausalLM = {
+    async from_pretrained(_, { device }) {
+      build ??= wasm.wasmPaths.wasm;
+      if (device === "webgpu") throw new Error("The GPU was lost.");
+      if (build.includes("asyncify")) throw new Error("Could not find an implementation");
+      return {
+        config: { max_position_embeddings: 32768 },
+        generate: async () => ({ dims: [1, 9], slice: () => [] }),
+      };
+    },
+  };`;
+let gpu = false;
 // Every request that left the page for a host other than those played here.
 const elsewhere = [];
 const play = (context) =>
@@ -174,6 +199,12 @@ const play = (context) =>
       const { hostname } = new URL(route.request().url());
       if (hostname === "openrouter.ai") return openRouter(route);
       if (hostname === "ai-gateway.kilo.ai") return kilo(route);
+      if (hostname === "cdn.jsdelivr.net")
+        return route.fulfill({
+          headers: cors,
+          contentType: "text/javascript",
+          body: transformers(gpu),
+        });
       elsewhere.push(hostname);
       return route.abort();
     },
@@ -378,6 +409,25 @@ try {
   await asDisk.press("Enter");
   await disk.locator(".chat-history samp").getByText("FROM DISK").waitFor({ timeout: 30000 });
   console.log("From disk, Just Bash runs with nothing fetched.");
+
+  // The model in the tab runs on the CPU, where there is no WebGPU and where it fails.
+  for (gpu of [false, true]) {
+    const tab = await (await browser.newContext()).newPage();
+    await play(tab.context());
+    await tab.goto(page0);
+    await tab.getByRole("radio", { name: /^In this tab/ }).check();
+    await tab.getByRole("button", { name: "Start", exact: true }).click();
+    const ask = tab.getByRole("textbox", { name: "Message the harness" });
+    await ask.fill("Where do you run?");
+    await ask.press("Enter");
+    await tab
+      .locator(".chat-history")
+      .getByText("Answered on the CPU.")
+      .waitFor({ timeout: 15000 });
+    await tab.locator(".panel-model").getByText("Ready · CPU").waitFor();
+    assert.equal(await tab.getByText("runtime.fallback").count(), gpu ? 1 : 0);
+  }
+  console.log("The model in the tab runs on the CPU, also after WebGPU failed.");
 } finally {
   await browser.close();
   server.close();

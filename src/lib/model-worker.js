@@ -1,7 +1,7 @@
 import { outputBudget } from "./output-budget.js";
 import { generateWithPlanning } from "./model-planning.js";
 import { mountLocalModel } from "./local-model.js";
-import { transformers, transformersUrl } from "./reach.js";
+import { onnxUrl, transformers, transformersUrl } from "./reach.js";
 
 const defaultModelId = "onnx-community/LFM2.5-350M-ONNX";
 const revision = "5bb751bafef7d2aec15bd0db1a2f179d7a7f7397";
@@ -18,7 +18,17 @@ async function load({ preference, local }) {
   runtime = await import(/* @vite-ignore */ library);
   if (local) mountLocalModel(runtime.env, local.files);
   else runtime.env.allowLocalModels = false;
-  runtime.env.backends.onnx.wasm.numThreads = 1;
+  const { onnx } = runtime.env.backends;
+  onnx.wasm.numThreads = 1;
+  const gpu =
+    preference === "auto" && (await navigator.gpu?.requestAdapter().catch(() => undefined));
+  // The build of ONNX Runtime that Transformers.js takes in most browsers is the one for
+  // WebGPU. It lacks operators on the CPU, such as the default model's GatherBlockQuantized,
+  // which the plain build has.
+  if (!gpu) {
+    const plain = onnxUrl(onnx.versions.web) + "ort-wasm-simd-threaded";
+    onnx.wasm.wasmPaths = { mjs: plain + ".mjs", wasm: plain + ".wasm" };
+  }
   const options = {
     ...(local ? { local_files_only: true } : { revision }),
     progress_callback(event) {
@@ -45,21 +55,12 @@ async function load({ preference, local }) {
     });
     device = backend;
   }
-  if (preference === "auto") {
-    try {
-      if (await navigator.gpu?.requestAdapter()) {
-        await initialize("webgpu");
-        return device;
-      }
-    } catch {
-      self.postMessage({
-        type: "progress",
-        label: "Switching to browser CPU…",
-        progress: 0,
-      });
-    }
+  try {
+    await initialize(gpu ? "webgpu" : "wasm");
+  } catch (cause) {
+    // A worker holds one build of the runtime, so the CPU is for another worker to try.
+    throw gpu ? Object.assign(new Error(cause?.message, { cause }), { code: "webgpu" }) : cause;
   }
-  await initialize("wasm");
   return device;
 }
 
